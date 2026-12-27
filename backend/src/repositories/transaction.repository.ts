@@ -62,6 +62,20 @@ const getEd25519Module = async () => {
   return nobleEd25519ModulePromise;
 };
 
+const hasValidSignature = async (transaction: OfflineSyncTransactionInput) => {
+  const { verifyAsync } = await getEd25519Module();
+  try {
+    return await verifyAsync(
+      decodeBase64Url(transaction.signature),
+      Buffer.from(canonicalString(transaction), 'utf8'),
+      decodeBase64Url(transaction.fromPublicKey),
+    );
+  } catch {
+    // Thrown for keys or signatures of the wrong length.
+    return false;
+  }
+};
+
 export class TransactionRepository {
   async findByUserId(userId: string): Promise<TransactionRecord[]> {
     const result = await pool.query(
@@ -190,12 +204,7 @@ export class TransactionRepository {
           continue;
         }
 
-        const { verify } = await getEd25519Module();
-        const isValidSignature = await verify(
-          decodeBase64Url(transaction.signature),
-          Buffer.from(canonicalString(transaction), 'utf8'),
-          decodeBase64Url(transaction.fromPublicKey),
-        );
+        const isValidSignature = await hasValidSignature(transaction);
         if (!isValidSignature) {
           await this.insertRejectedTransaction(client, transaction, 'INVALID_SIGNATURE');
           results.push({
