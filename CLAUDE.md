@@ -29,31 +29,46 @@ The developer is on Windows with PowerShell. Keep this file updated as bugs get 
 
 Bugs 1-5 were reproduced against a running server. Bugs 6-10 were found by reading the code.
 
-1. [ ] Offline sync always fails with "hashes.sha512Sync not set". `transaction.repository.ts` uses noble's sync `verify`; use `verifyAsync`. It throws on keys or signatures of the wrong length, so treat that as an invalid signature.
-2. [ ] Account takeover: `/auth/demo-session` returns a token without a password, including for registered users whose phone starts with 9. Remove it. (App side: Phase 2.)
-3. [ ] The sender can cheat the receiver:
+1. [x] Offline sync always fails with "hashes.sha512Sync not set". `transaction.repository.ts` uses noble's sync `verify`; use `verifyAsync`. It throws on keys or signatures of the wrong length, so treat that as an invalid signature.
+2. [ ] (server done) Account takeover: `/auth/demo-session` returns a token without a password, including for registered users whose phone starts with 9. Remove it. (App side: Phase 2, still calls it.) Leftover demo accounts had passwords derivable from the phone number, so the server rejects any password starting with `demo_`. Their rows are still in the database.
+3. [x] The sender can cheat the receiver:
    - a. Syncing the same transaction id with a bad signature first stores a REJECTED row that blocks the real payment. Store nothing until the signature is verified.
    - b. Reusing the id for a different recipient makes the receiver see CONFIRMED with no money. Identify offline payments by id + a SHA-256 of the signed string (new column, primary key on both).
    - c. Changing keys after paying causes KEY_MISMATCH. Keep every key a user has registered in a `user_keys` table and accept any of that user's keys.
 
    Put this in a new migration, 003. It must be safe to run repeatedly, because the runner re-runs every file.
-4. [ ] One bad payment fails the whole sync batch. Validate and settle each payment separately, in its own DB transaction. Return REJECTED with INVALID_TRANSACTION for malformed items, self-payments, unknown receivers, non-INR, or payments the user isn't part of. On an unexpected DB error, leave that payment out of the results so the phone retries it. Lock wallets before the duplicate check so both phones can sync at once.
-5. [ ] `redeem-offline-token` trusts the amount sent by the client: a 1000-paise token was redeemed for 300000. Use the amount in the database and reject mismatches. Mint and redeem amounts must be whole numbers.
+4. [x] One bad payment fails the whole sync batch. Validate and settle each payment separately, in its own DB transaction. Return REJECTED with INVALID_TRANSACTION for malformed items, self-payments, unknown receivers, non-INR, or payments the user isn't part of. On an unexpected DB error, leave that payment out of the results so the phone retries it. Lock wallets before the duplicate check so both phones can sync at once.
+5. [x] `redeem-offline-token` trusts the amount sent by the client: a 1000-paise token was redeemed for 300000. Use the amount in the database and reject mismatches. Mint and redeem amounts must be whole numbers.
 6. [ ] The app replaces local balances and history with the server's every 30 seconds (`app_mode_provider`, `wallet_provider`, `transactions_provider`, `sync_service`). This restores money already spent offline, hides pending payments, and undoes "Convert to Offline", which only changes local state and never calls `/wallet/mint-offline-tokens`.
-7. [ ] Online transfers return an empty timestamp, which probably crashes the History screen (`DateTime.parse('')`). Fall back to `created_at` on the server.
+7. [x] Online transfers return an empty timestamp, which probably crashes the History screen (`DateTime.parse('')`). Fall back to `created_at` on the server.
 8. [ ] `AndroidManifest.xml` in `main` lacks the INTERNET permission; only debug and profile have it.
 9. [ ] The app invents a Rs. 5000 + 5000 balance whenever both balances are 0. Remove those defaults and backfills.
 10. [ ] Received offline payments are added to the receiver's local offline balance, but the server credits their online balance. The receiver could spend money that hasn't settled. Show it as pending and not spendable.
 
 Also:
 
-- [ ] `npm run migrate` can hang because `ts-node-dev` is a watcher. Use: `node -r ts-node/register/transpile-only src/scripts/migrate.ts`
+- [x] `npm run migrate` can hang because `ts-node-dev` is a watcher. Use: `node -r ts-node/register/transpile-only src/scripts/migrate.ts`
 - [ ] `mobile/lib/app.dart` uses `CardTheme` inside `ThemeData`. Newer Flutter versions may require `CardThemeData`.
 - [ ] Before real users (not now): HTTPS (cleartext traffic is currently allowed) and limits on login attempts.
 
+## Testing
+
+- `cd backend; npm test` uses real PostgreSQL, in the DATABASE_URL database name plus `_test`. `npm run lint` also type-checks the tests.
+- Flutter and the Android SDK were not installed during Phase 1, so no Dart code has been run. The project was created with Flutter 3.24.5.
+
+## Noticed, not fixed
+
+- History can hold two rows with the same transaction id (bug 3b). The app keys local rows by id only (Phase 3).
+- The server returns device timestamps as `...00.000Z`; the app signs `...00Z`. Don't rebuild the signed string from server history (Phase 3).
+- Payments dated in the future never expire.
+- Offline tokens and signed QR payments draw on the same `offline_balance`, so one can spend what the other reserved.
+- `POST /transactions` answers in camelCase (other endpoints use snake_case) and accepts your own id in upper case as receiver.
+- The error handler returns raw error messages, including database errors.
+- `npm audit --omit=dev` reports 6 vulnerabilities.
+
 ## Phases
 
-- **Phase 1:** setup check and backend (bugs 1-5, 7).
+- **Phase 1 (done, on branch `fix/phase-1-backend`):** setup check and backend (bugs 1-5, 7).
 - **Phase 2:** app login (rest of 2, 8, 9):
   - Open `auth_screen` when there is no session, and add a logout button.
   - Refuse logout while payments are unsynced, because it would lose them.
