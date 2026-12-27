@@ -1,0 +1,89 @@
+@baseUrl = http://localhost:4000/api
+@contentType = application/json
+
+###
+# Register Alice
+POST {{baseUrl}}/auth/register
+Content-Type: {{contentType}}
+
+{
+  "name": "Alice Sender",
+  "phone": "9000000001",
+  "password": "secret123"
+}
+
+###
+# Register Bob
+POST {{baseUrl}}/auth/register
+Content-Type: {{contentType}}
+
+{
+  "name": "Bob Receiver",
+  "phone": "9000000002",
+  "password": "secret123"
+}
+
+###
+# Login Alice
+# Copy the returned token into @aliceToken and Alice's id into @aliceUserId below.
+POST {{baseUrl}}/auth/login
+Content-Type: {{contentType}}
+
+{
+  "phone": "9000000001",
+  "password": "secret123"
+}
+
+###
+# Login Bob
+# Copy the returned token into @bobToken and Bob's id into @bobUserId below.
+POST {{baseUrl}}/auth/login
+Content-Type: {{contentType}}
+
+{
+  "phone": "9000000002",
+  "password": "secret123"
+}
+
+###
+# Paste values from the login responses here before running the next requests.
+@aliceToken = REPLACE_WITH_ALICE_TOKEN
+@aliceUserId = REPLACE_WITH_ALICE_USER_ID
+@bobToken = REPLACE_WITH_BOB_TOKEN
+@bobUserId = REPLACE_WITH_BOB_USER_ID
+
+###
+# Alice wallet
+GET {{baseUrl}}/wallet/balance
+Authorization: Bearer {{aliceToken}}
+
+###
+# Bob wallet
+GET {{baseUrl}}/wallet/balance
+Authorization: Bearer {{bobToken}}
+
+###
+# Alice sends Bob Rs. 250.00 (25000 paise)
+POST {{baseUrl}}/transactions
+Content-Type: {{contentType}}
+Authorization: Bearer {{aliceToken}}
+
+{
+  "receiverUserId": "{{bobUserId}}",
+  "amount": 25000
+}
+
+###
+# Alice wallet after transfer
+GET {{baseUrl}}/wallet/balance
+Authorization: Bearer {{aliceToken}}
+
+###
+# Bob wallet after transfer
+GET {{baseUrl}}/wallet/balance
+Authorization: Bearer {{bobToken}}
+
+###
+# Alice transaction history
+GET {{baseUrl}}/transactions
+Authorization: Bearer {{aliceToken}}

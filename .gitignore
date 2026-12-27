@@ -1,0 +1,24 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Local environment (commit .env.example instead)
+.env
+.env.*
+!.env.example
+
+# Tool caches and local SDKs
+.codex*/
+.pub-cache/
+.dart_tool/
+/tools/flutter/
+
+# Editors and OS files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+*.log
