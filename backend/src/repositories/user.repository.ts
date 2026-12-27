@@ -69,10 +69,17 @@ export class UserRepository {
   async updatePublicKey(params: { userId: string; publicKey: string }) {
     const result = await pool.query(
       `
-        UPDATE users
-        SET public_key = $2
-        WHERE id = $1
-        RETURNING id, name, phone, public_key
+        WITH updated AS (
+          UPDATE users
+          SET public_key = $2
+          WHERE id = $1
+          RETURNING id, name, phone, public_key
+        ), kept AS (
+          INSERT INTO user_keys (user_id, public_key)
+          SELECT id, public_key FROM updated
+          ON CONFLICT DO NOTHING
+        )
+        SELECT id, name, phone, public_key FROM updated
       `,
       [params.userId, params.publicKey],
     );

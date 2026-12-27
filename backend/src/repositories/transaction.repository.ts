@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { PoolClient } from 'pg';
 import { pool } from '../db/pool';
 import { SyncResult } from '../models/types';
@@ -37,6 +38,9 @@ const canonicalString = (transaction: OfflineSyncTransactionInput) =>
     transaction.currency,
     transaction.timestamp,
   ].join('|');
+
+const payloadHash = (transaction: OfflineSyncTransactionInput) =>
+  createHash('sha256').update(canonicalString(transaction), 'utf8').digest('hex');
 
 const mapTransactionRow = (row: Record<string, unknown>, currentUserId: string): TransactionRecord => ({
   transactionId: String(row.id),
@@ -177,9 +181,32 @@ export class TransactionRepository {
           throw new Error('Authenticated user is not part of one or more synced transactions');
         }
 
+        // Nothing is stored until the signature is verified against one of the sender's keys.
+        const key = await client.query(`SELECT 1 FROM user_keys WHERE user_id = $1 AND public_key = $2`, [
+          transaction.fromUserId,
+          transaction.fromPublicKey,
+        ]);
+        if (key.rowCount === 0) {
+          results.push({
+            transactionId: transaction.transactionId,
+            status: 'REJECTED',
+            rejectionReason: 'KEY_MISMATCH',
+          });
+          continue;
+        }
+
+        if (!(await hasValidSignature(transaction))) {
+          results.push({
+            transactionId: transaction.transactionId,
+            status: 'REJECTED',
+            rejectionReason: 'INVALID_SIGNATURE',
+          });
+          continue;
+        }
+
         const existing = await client.query(
-          `SELECT id, status, rejection_reason FROM transactions WHERE id = $1`,
-          [transaction.transactionId],
+          `SELECT status, rejection_reason FROM transactions WHERE id = $1 AND payload_hash = $2`,
+          [transaction.transactionId, payloadHash(transaction)],
         );
         if ((existing.rowCount ?? 0) > 0) {
           results.push({
@@ -192,33 +219,9 @@ export class TransactionRepository {
           continue;
         }
 
-        const sender = await client.query(`SELECT id, public_key FROM users WHERE id = $1`, [
-          transaction.fromUserId,
-        ]);
-        if (sender.rowCount === 0 || String(sender.rows[0].public_key ?? '') !== transaction.fromPublicKey) {
-          await this.insertRejectedTransaction(client, transaction, 'KEY_MISMATCH');
-          results.push({
-            transactionId: transaction.transactionId,
-            status: 'REJECTED',
-            rejectionReason: 'KEY_MISMATCH',
-          });
-          continue;
-        }
-
-        const isValidSignature = await hasValidSignature(transaction);
-        if (!isValidSignature) {
-          await this.insertRejectedTransaction(client, transaction, 'INVALID_SIGNATURE');
-          results.push({
-            transactionId: transaction.transactionId,
-            status: 'REJECTED',
-            rejectionReason: 'INVALID_SIGNATURE',
-          });
-          continue;
-        }
-
         const timestamp = new Date(transaction.timestamp);
         if (Number.isNaN(timestamp.getTime()) || Date.now() - timestamp.getTime() > 7 * 24 * 60 * 60 * 1000) {
-          await this.insertRejectedTransaction(client, transaction, 'EXPIRED');
+          await this.insertOfflineTransaction(client, transaction, 'EXPIRED');
           results.push({
             transactionId: transaction.transactionId,
             status: 'REJECTED',
@@ -230,7 +233,7 @@ export class TransactionRepository {
         await this.lockWallets(client, [transaction.fromUserId, transaction.toUserId]);
         const senderWallet = await this.getWalletForUpdate(client, transaction.fromUserId);
         if (!senderWallet || senderWallet.offlineBalance < transaction.amount) {
-          await this.insertRejectedTransaction(client, transaction, 'INSUFFICIENT_FUNDS');
+          await this.insertOfflineTransaction(client, transaction, 'INSUFFICIENT_FUNDS');
           results.push({
             transactionId: transaction.transactionId,
             status: 'REJECTED',
@@ -248,34 +251,7 @@ export class TransactionRepository {
           [transaction.toUserId, transaction.amount],
         );
 
-        await client.query(
-          `
-            INSERT INTO transactions (
-              id,
-              from_user_id,
-              to_user_id,
-              amount,
-              currency,
-              type,
-              status,
-              rejection_reason,
-              from_public_key,
-              signature,
-              device_timestamp
-            )
-            VALUES ($1, $2, $3, $4, $5, 'OFFLINE', 'CONFIRMED', NULL, $6, $7, $8)
-          `,
-          [
-            transaction.transactionId,
-            transaction.fromUserId,
-            transaction.toUserId,
-            transaction.amount,
-            transaction.currency,
-            transaction.fromPublicKey,
-            transaction.signature,
-            transaction.timestamp,
-          ],
-        );
+        await this.insertOfflineTransaction(client, transaction, null);
 
         results.push({
           transactionId: transaction.transactionId,
@@ -306,7 +282,8 @@ export class TransactionRepository {
     }
   }
 
-  private async insertRejectedTransaction(
+  /** A rejection reason stores the payment as REJECTED, otherwise as CONFIRMED. */
+  private async insertOfflineTransaction(
     client: PoolClient,
     transaction: OfflineSyncTransactionInput,
     rejectionReason: SyncResult['rejectionReason'],
@@ -324,9 +301,10 @@ export class TransactionRepository {
           rejection_reason,
           from_public_key,
           signature,
-          device_timestamp
+          device_timestamp,
+          payload_hash
         )
-        VALUES ($1, $2, $3, $4, $5, 'OFFLINE', 'REJECTED', $6, $7, $8, $9)
+        VALUES ($1, $2, $3, $4, $5, 'OFFLINE', $6, $7, $8, $9, $10, $11)
       `,
       [
         transaction.transactionId,
@@ -334,10 +312,12 @@ export class TransactionRepository {
         transaction.toUserId,
         transaction.amount,
         transaction.currency,
+        rejectionReason ? 'REJECTED' : 'CONFIRMED',
         rejectionReason,
         transaction.fromPublicKey,
         transaction.signature,
         transaction.timestamp,
+        payloadHash(transaction),
       ],
     );
   }
