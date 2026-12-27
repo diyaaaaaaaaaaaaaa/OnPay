@@ -166,20 +166,24 @@ export class WalletRepository {
       if (String(tokenRow.signature) !== tokenPayload.signature) throw new Error('Invalid signature');
       if (String(tokenRow.status) === 'REDEEMED' || String(tokenRow.status) === 'REVOKED') throw new Error('Token cannot be redeemed');
 
+      // The stored amount is authoritative; a client that disagrees is rejected.
+      const amount = Number(tokenRow.amount);
+      if (tokenPayload.amount !== amount) throw new Error('Amount mismatch');
+
       // lock wallets
       await this.lockWallets(client, [tokenPayload.ownerUserId, currentUserId]);
 
       const ownerWallet = await this.getWalletForUpdate(client, tokenPayload.ownerUserId);
-      if (!ownerWallet || ownerWallet.offlineBalance < tokenPayload.amount) throw new Error('Insufficient offline balance for owner');
+      if (!ownerWallet || ownerWallet.offlineBalance < amount) throw new Error('Insufficient offline balance for owner');
 
-      await client.query(`UPDATE wallets SET offline_balance = offline_balance - $2, updated_at = NOW() WHERE user_id = $1`, [tokenPayload.ownerUserId, tokenPayload.amount]);
-      await client.query(`UPDATE wallets SET online_balance = online_balance + $2, updated_at = NOW() WHERE user_id = $1`, [currentUserId, tokenPayload.amount]);
+      await client.query(`UPDATE wallets SET offline_balance = offline_balance - $2, updated_at = NOW() WHERE user_id = $1`, [tokenPayload.ownerUserId, amount]);
+      await client.query(`UPDATE wallets SET online_balance = online_balance + $2, updated_at = NOW() WHERE user_id = $1`, [currentUserId, amount]);
 
       await client.query(`UPDATE offline_tokens SET status = 'REDEEMED', redeemed_at = NOW() WHERE id = $1`, [tokenPayload.id]);
 
       const txInsert = await client.query(
         `INSERT INTO transactions (id, from_user_id, to_user_id, amount, currency, type, status) VALUES (gen_random_uuid(), $1, $2, $3, 'INR', 'OFFLINE', 'CONFIRMED') RETURNING *`,
-        [tokenPayload.ownerUserId, currentUserId, tokenPayload.amount],
+        [tokenPayload.ownerUserId, currentUserId, amount],
       );
 
       const updatedWalletRes = await client.query(`SELECT user_id, online_balance, offline_balance FROM wallets WHERE user_id = $1`, [currentUserId]);

@@ -5,13 +5,14 @@ import { WalletService } from '../services/wallet.service';
 
 const walletService = new WalletService();
 
-const mintSchema = z.object({ amount: z.number().positive() });
+const paiseSchema = z.number().int().positive().safe();
+const mintSchema = z.object({ amount: paiseSchema });
 const syncSpentSchema = z.object({ tokenId: z.string().uuid() });
 const redeemSchema = z.object({
   token: z.object({
     id: z.string().uuid(),
     ownerUserId: z.string().uuid(),
-    amount: z.number().positive(),
+    amount: paiseSchema,
     signature: z.string().min(1),
     issuedAt: z.string().min(1),
   }),
