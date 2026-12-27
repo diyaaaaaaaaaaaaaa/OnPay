@@ -44,13 +44,14 @@ const mapTransactionRow = (row: Record<string, unknown>, currentUserId: string):
   toUserId: String(row.to_user_id),
   amount: Number(row.amount),
   currency: String(row.currency),
-  timestamp: row.device_timestamp ? new Date(String(row.device_timestamp)).toISOString() : '',
+  // Online transfers have no device timestamp.
+  timestamp: new Date((row.device_timestamp ?? row.created_at) as Date).toISOString(),
   fromPublicKey: row.from_public_key ? String(row.from_public_key) : '',
   signature: row.signature ? String(row.signature) : '',
   direction: String(row.from_user_id) === currentUserId ? 'SENT' : 'RECEIVED',
   status: String(row.status) as 'CONFIRMED' | 'REJECTED',
   rejectionReason: row.rejection_reason ? String(row.rejection_reason) : null,
-  createdAt: new Date(String(row.created_at)).toISOString(),
+  createdAt: new Date(row.created_at as Date).toISOString(),
 });
 
 const decodeBase64Url = (value: string) => new Uint8Array(Buffer.from(value, 'base64url'));
