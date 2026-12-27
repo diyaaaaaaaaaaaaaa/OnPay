@@ -13,58 +13,18 @@ export type LoginPayload = {
   password: string;
 };
 
-export type DemoSessionPayload = {
-  deviceId: string;
-  name: string;
-  publicKey: string;
-};
+// The removed demo-session endpoint gave accounts passwords that can be worked out from the
+// phone number, so passwords with this prefix are never accepted.
+const DEMO_PASSWORD_PREFIX = 'demo_';
 
 export class AuthService {
   private readonly userRepository = new UserRepository();
 
-  async demoSession(payload: DemoSessionPayload) {
-    const phone = `9${payload.deviceId.replace(/[^0-9]/g, '').padStart(9, '0').slice(0, 9)}`;
-    const existingUser = await this.userRepository.findByPhone(phone);
-
-    if (existingUser) {
-      if (existingUser.publicKey !== payload.publicKey) {
-        await this.userRepository.updatePublicKey({
-          userId: existingUser.id,
-          publicKey: payload.publicKey,
-        });
-      }
-
-      return {
-        user: {
-          id: existingUser.id,
-          name: existingUser.name,
-          phone: existingUser.phone,
-          publicKey: payload.publicKey,
-        },
-        token: signAuthToken({
-          sub: existingUser.id,
-          phone: existingUser.phone,
-        }),
-      };
+  async register(payload: RegisterPayload) {
+    if (payload.password.startsWith(DEMO_PASSWORD_PREFIX)) {
+      throw new Error(`Password cannot start with "${DEMO_PASSWORD_PREFIX}"`);
     }
 
-    const user = await this.userRepository.createWithWallet({
-      name: payload.name,
-      phone,
-      passwordHash: hashPassword(`demo_${payload.deviceId}`),
-      publicKey: payload.publicKey,
-    });
-
-    return {
-      user,
-      token: signAuthToken({
-        sub: user.id,
-        phone: user.phone,
-      }),
-    };
-  }
-
-  async register(payload: RegisterPayload) {
     const existingUser = await this.userRepository.findByPhone(payload.phone);
     if (existingUser) {
       throw new Error('An account with this phone already exists');
@@ -74,7 +34,6 @@ export class AuthService {
       name: payload.name,
       phone: payload.phone,
       passwordHash: hashPassword(payload.password),
-      publicKey: null,
     });
 
     return {
@@ -89,7 +48,11 @@ export class AuthService {
   async login(payload: LoginPayload) {
     const user = await this.userRepository.findByPhone(payload.phone);
 
-    if (!user || !verifyPassword(payload.password, user.passwordHash)) {
+    if (
+      !user ||
+      payload.password.startsWith(DEMO_PASSWORD_PREFIX) ||
+      !verifyPassword(payload.password, user.passwordHash)
+    ) {
       throw new Error('Invalid phone or password');
     }
 

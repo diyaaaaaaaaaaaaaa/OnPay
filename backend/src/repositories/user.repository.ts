@@ -4,7 +4,6 @@ export type CreateUserInput = {
   name: string;
   phone: string;
   passwordHash: string;
-  publicKey?: string | null;
 };
 
 export type UserRow = {
@@ -93,11 +92,11 @@ export class UserRepository {
 
       const userResult = await client.query(
         `
-          INSERT INTO users (name, phone, password_hash, public_key)
-          VALUES ($1, $2, $3, $4)
+          INSERT INTO users (name, phone, password_hash)
+          VALUES ($1, $2, $3)
           RETURNING id, name, phone, public_key
         `,
-        [input.name, input.phone, input.passwordHash, input.publicKey ?? null],
+        [input.name, input.phone, input.passwordHash],
       );
 
       const user = mapPublicUserRow(userResult.rows[0]);
