@@ -166,120 +166,119 @@ export class TransactionRepository {
     currentUserId: string;
     transactions: OfflineSyncTransactionInput[];
   }): Promise<{ results: SyncResult[]; updatedBalances: { onlineBalance: number; offlineBalance: number } }> {
-    const client = await pool.connect();
+    const results: SyncResult[] = [];
+    const orderedTransactions = [...params.transactions].sort((left, right) =>
+      left.timestamp.localeCompare(right.timestamp),
+    );
 
+    for (const transaction of orderedTransactions) {
+      try {
+        results.push(await this.settleOfflinePayment(params.currentUserId, transaction));
+      } catch (error) {
+        // Left out of the results, so the phone keeps it pending and retries.
+        console.error(`Could not settle transaction ${transaction.transactionId}`, error);
+      }
+    }
+
+    const walletResult = await pool.query(
+      `SELECT online_balance, offline_balance FROM wallets WHERE user_id = $1`,
+      [params.currentUserId],
+    );
+
+    return {
+      results,
+      updatedBalances: {
+        onlineBalance: Number(walletResult.rows[0].online_balance),
+        offlineBalance: Number(walletResult.rows[0].offline_balance),
+      },
+    };
+  }
+
+  private async settleOfflinePayment(
+    currentUserId: string,
+    transaction: OfflineSyncTransactionInput,
+  ): Promise<SyncResult> {
+    const result = (rejectionReason: SyncResult['rejectionReason']): SyncResult => ({
+      transactionId: transaction.transactionId,
+      status: rejectionReason ? 'REJECTED' : 'CONFIRMED',
+      rejectionReason,
+    });
+
+    const fromUserId = transaction.fromUserId.toLowerCase();
+    const toUserId = transaction.toUserId.toLowerCase();
+    if (fromUserId === toUserId || (currentUserId !== fromUserId && currentUserId !== toUserId)) {
+      return result('INVALID_TRANSACTION');
+    }
+    const wallets = await pool.query(`SELECT 1 FROM wallets WHERE user_id = ANY($1::uuid[])`, [
+      [fromUserId, toUserId],
+    ]);
+    if (wallets.rowCount !== 2) {
+      return result('INVALID_TRANSACTION');
+    }
+
+    // Nothing is stored until the signature is verified against one of the sender's keys.
+    const key = await pool.query(`SELECT 1 FROM user_keys WHERE user_id = $1 AND public_key = $2`, [
+      fromUserId,
+      transaction.fromPublicKey,
+    ]);
+    if (key.rowCount === 0) {
+      return result('KEY_MISMATCH');
+    }
+    if (!(await hasValidSignature(transaction))) {
+      return result('INVALID_SIGNATURE');
+    }
+
+    const client = await pool.connect();
     try {
       await client.query('BEGIN');
-
-      const results: SyncResult[] = [];
-      const orderedTransactions = [...params.transactions].sort((left, right) =>
-        left.timestamp.localeCompare(right.timestamp),
-      );
-
-      for (const transaction of orderedTransactions) {
-        if (params.currentUserId !== transaction.fromUserId && params.currentUserId !== transaction.toUserId) {
-          throw new Error('Authenticated user is not part of one or more synced transactions');
-        }
-
-        // Nothing is stored until the signature is verified against one of the sender's keys.
-        const key = await client.query(`SELECT 1 FROM user_keys WHERE user_id = $1 AND public_key = $2`, [
-          transaction.fromUserId,
-          transaction.fromPublicKey,
-        ]);
-        if (key.rowCount === 0) {
-          results.push({
-            transactionId: transaction.transactionId,
-            status: 'REJECTED',
-            rejectionReason: 'KEY_MISMATCH',
-          });
-          continue;
-        }
-
-        if (!(await hasValidSignature(transaction))) {
-          results.push({
-            transactionId: transaction.transactionId,
-            status: 'REJECTED',
-            rejectionReason: 'INVALID_SIGNATURE',
-          });
-          continue;
-        }
-
-        const existing = await client.query(
-          `SELECT status, rejection_reason FROM transactions WHERE id = $1 AND payload_hash = $2`,
-          [transaction.transactionId, payloadHash(transaction)],
-        );
-        if ((existing.rowCount ?? 0) > 0) {
-          results.push({
-            transactionId: transaction.transactionId,
-            status: String(existing.rows[0].status) as 'CONFIRMED' | 'REJECTED',
-            rejectionReason: existing.rows[0].rejection_reason
-              ? (String(existing.rows[0].rejection_reason) as SyncResult['rejectionReason'])
-              : null,
-          });
-          continue;
-        }
-
-        const timestamp = new Date(transaction.timestamp);
-        if (Number.isNaN(timestamp.getTime()) || Date.now() - timestamp.getTime() > 7 * 24 * 60 * 60 * 1000) {
-          await this.insertOfflineTransaction(client, transaction, 'EXPIRED');
-          results.push({
-            transactionId: transaction.transactionId,
-            status: 'REJECTED',
-            rejectionReason: 'EXPIRED',
-          });
-          continue;
-        }
-
-        await this.lockWallets(client, [transaction.fromUserId, transaction.toUserId]);
-        const senderWallet = await this.getWalletForUpdate(client, transaction.fromUserId);
-        if (!senderWallet || senderWallet.offlineBalance < transaction.amount) {
-          await this.insertOfflineTransaction(client, transaction, 'INSUFFICIENT_FUNDS');
-          results.push({
-            transactionId: transaction.transactionId,
-            status: 'REJECTED',
-            rejectionReason: 'INSUFFICIENT_FUNDS',
-          });
-          continue;
-        }
-
-        await client.query(
-          `UPDATE wallets SET offline_balance = offline_balance - $2, updated_at = NOW() WHERE user_id = $1`,
-          [transaction.fromUserId, transaction.amount],
-        );
-        await client.query(
-          `UPDATE wallets SET online_balance = online_balance + $2, updated_at = NOW() WHERE user_id = $1`,
-          [transaction.toUserId, transaction.amount],
-        );
-
-        await this.insertOfflineTransaction(client, transaction, null);
-
-        results.push({
-          transactionId: transaction.transactionId,
-          status: 'CONFIRMED',
-          rejectionReason: null,
-        });
-      }
-
-      const walletResult = await client.query(
-        `SELECT online_balance, offline_balance FROM wallets WHERE user_id = $1`,
-        [params.currentUserId],
-      );
-
+      // Lock before the duplicate check, so a concurrent sync of this payment waits here.
+      await this.lockWallets(client, [fromUserId, toUserId]);
+      const outcome = await this.applyOfflinePayment(client, transaction);
       await client.query('COMMIT');
-
-      return {
-        results,
-        updatedBalances: {
-          onlineBalance: Number(walletResult.rows[0].online_balance),
-          offlineBalance: Number(walletResult.rows[0].offline_balance),
-        },
-      };
+      return result(outcome);
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
     } finally {
       client.release();
     }
+  }
+
+  /** Runs with both wallets locked. Returns the rejection reason, or null when confirmed. */
+  private async applyOfflinePayment(
+    client: PoolClient,
+    transaction: OfflineSyncTransactionInput,
+  ): Promise<SyncResult['rejectionReason']> {
+    const existing = await client.query(
+      `SELECT rejection_reason FROM transactions WHERE id = $1 AND payload_hash = $2`,
+      [transaction.transactionId, payloadHash(transaction)],
+    );
+    if ((existing.rowCount ?? 0) > 0) {
+      return (existing.rows[0].rejection_reason as SyncResult['rejectionReason']) ?? null;
+    }
+
+    const timestamp = new Date(transaction.timestamp);
+    if (Number.isNaN(timestamp.getTime()) || Date.now() - timestamp.getTime() > 7 * 24 * 60 * 60 * 1000) {
+      await this.insertOfflineTransaction(client, transaction, 'EXPIRED');
+      return 'EXPIRED';
+    }
+
+    const senderWallet = await this.getWalletForUpdate(client, transaction.fromUserId);
+    if (!senderWallet || senderWallet.offlineBalance < transaction.amount) {
+      await this.insertOfflineTransaction(client, transaction, 'INSUFFICIENT_FUNDS');
+      return 'INSUFFICIENT_FUNDS';
+    }
+
+    await client.query(
+      `UPDATE wallets SET offline_balance = offline_balance - $2, updated_at = NOW() WHERE user_id = $1`,
+      [transaction.fromUserId, transaction.amount],
+    );
+    await client.query(
+      `UPDATE wallets SET online_balance = online_balance + $2, updated_at = NOW() WHERE user_id = $1`,
+      [transaction.toUserId, transaction.amount],
+    );
+    await this.insertOfflineTransaction(client, transaction, null);
+    return null;
   }
 
   /** A rejection reason stores the payment as REJECTED, otherwise as CONFIRMED. */
@@ -323,7 +322,7 @@ export class TransactionRepository {
   }
 
   private async lockWallets(client: PoolClient, userIds: string[]) {
-    const uniqueOrderedUserIds = [...new Set(userIds)].sort();
+    const uniqueOrderedUserIds = [...new Set(userIds.map((id) => id.toLowerCase()))].sort();
     for (const userId of uniqueOrderedUserIds) {
       await client.query(
         `SELECT user_id FROM wallets WHERE user_id = $1 FOR UPDATE`,

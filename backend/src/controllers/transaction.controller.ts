@@ -1,6 +1,8 @@
 import { Response } from 'express';
 import { z } from 'zod';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
+import { SyncResult } from '../models/types';
+import { OfflineSyncTransactionInput } from '../repositories/transaction.repository';
 import { TransactionService } from '../services/transaction.service';
 
 const createTransactionSchema = z.object({
@@ -8,19 +10,22 @@ const createTransactionSchema = z.object({
   amount: z.number().int().positive(),
 });
 
+const base64UrlSchema = z.string().regex(/^[A-Za-z0-9_-]+={0,2}$/);
+
+const syncItemSchema = z.object({
+  transaction_id: z.string().uuid(),
+  from_user_id: z.string().uuid(),
+  to_user_id: z.string().uuid(),
+  amount: z.number().int().positive().safe(),
+  currency: z.literal('INR'),
+  timestamp: z.string().datetime(),
+  from_public_key: base64UrlSchema,
+  signature: base64UrlSchema,
+});
+
+// Items are validated one by one, so a bad one does not fail the batch.
 const syncTransactionsSchema = z.object({
-  transactions: z.array(
-    z.object({
-      transaction_id: z.string().uuid(),
-      from_user_id: z.string().uuid(),
-      to_user_id: z.string().uuid(),
-      amount: z.number().int().positive(),
-      currency: z.string().min(1),
-      timestamp: z.string().datetime(),
-      from_public_key: z.string().min(1),
-      signature: z.string().min(1),
-    }),
-  ),
+  transactions: z.array(z.unknown()),
 });
 
 const transactionService = new TransactionService();
@@ -74,9 +79,21 @@ export class TransactionController {
     }
 
     const payload = syncTransactionsSchema.parse(req.body);
-    const result = await transactionService.syncTransactions({
-      currentUserId,
-      transactions: payload.transactions.map((transaction) => ({
+    const valid: OfflineSyncTransactionInput[] = [];
+    const invalid: SyncResult[] = [];
+    for (const item of payload.transactions) {
+      const parsed = syncItemSchema.safeParse(item);
+      if (!parsed.success) {
+        const id = (item as { transaction_id?: unknown } | null)?.transaction_id;
+        invalid.push({
+          transactionId: typeof id === 'string' ? id : '',
+          status: 'REJECTED',
+          rejectionReason: 'INVALID_TRANSACTION',
+        });
+        continue;
+      }
+      const transaction = parsed.data;
+      valid.push({
         transactionId: transaction.transaction_id,
         fromUserId: transaction.from_user_id,
         toUserId: transaction.to_user_id,
@@ -85,11 +102,13 @@ export class TransactionController {
         timestamp: transaction.timestamp,
         fromPublicKey: transaction.from_public_key,
         signature: transaction.signature,
-      })),
-    });
+      });
+    }
+
+    const result = await transactionService.syncTransactions({ currentUserId, transactions: valid });
 
     return res.status(200).json({
-      results: result.results.map((item) => ({
+      results: [...invalid, ...result.results].map((item) => ({
         transaction_id: item.transactionId,
         status: item.status,
         rejection_reason: item.rejectionReason,

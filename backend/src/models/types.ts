@@ -16,7 +16,8 @@ export type SyncRejectionReason =
   | 'INVALID_SIGNATURE'
   | 'DUPLICATE'
   | 'EXPIRED'
-  | 'KEY_MISMATCH';
+  | 'KEY_MISMATCH'
+  | 'INVALID_TRANSACTION';
 
 export type SyncResult = {
   transactionId: string;
