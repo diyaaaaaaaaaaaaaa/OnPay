@@ -4,6 +4,8 @@ import 'package:sqflite/sqflite.dart';
 import '../models/auth_session.dart';
 import '../models/transaction.dart';
 import '../models/wallet.dart';
+import '../services/api_service.dart';
+import 'ledger.dart';
 
 class DatabaseHelper {
   DatabaseHelper._();
@@ -21,19 +23,22 @@ class DatabaseHelper {
     final path = join(dbPath, 'offline_wallet.db');
     _database = await openDatabase(
       path,
-      // 3 clears the data left by demo accounts.
-      version: 3,
+      // 3 clears the data left by demo accounts. 4 identifies payments by more
+      // than their id.
+      version: 4,
       onCreate: (db, _) async {
         await _createSchema(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion != newVersion) {
+        if (oldVersion < 3) {
           await db.execute('DROP TABLE IF EXISTS auth_session');
           await db.execute('DROP TABLE IF EXISTS wallet');
           await db.execute('DROP TABLE IF EXISTS wallet_cache');
           await db.execute('DROP TABLE IF EXISTS transactions');
           await db.execute('DROP TABLE IF EXISTS offline_transactions');
           await _createSchema(db);
+        } else {
+          await _upgradeFrom3(db);
         }
       },
     );
@@ -62,9 +67,14 @@ class DatabaseHelper {
       )
     ''');
 
+    await _createTransactionsTable(db);
+  }
+
+  Future<void> _createTransactionsTable(Database db) async {
     await db.execute('''
       CREATE TABLE offline_transactions (
-        transaction_id TEXT PRIMARY KEY,
+        payment_key TEXT PRIMARY KEY,
+        transaction_id TEXT NOT NULL,
         from_user_id TEXT NOT NULL,
         to_user_id TEXT NOT NULL,
         amount INTEGER NOT NULL,
@@ -78,6 +88,24 @@ class DatabaseHelper {
         created_at TEXT NOT NULL
       )
     ''');
+  }
+
+  /// Keeps the login and every payment, including unsynced ones. Saved balances
+  /// were adjusted on the phone by older versions, so they are dropped and
+  /// reloaded from the server.
+  Future<void> _upgradeFrom3(Database db) async {
+    await db.execute(
+        'ALTER TABLE offline_transactions RENAME TO offline_transactions_v3');
+    await _createTransactionsTable(db);
+    for (final row in await db.query('offline_transactions_v3')) {
+      await db.insert(
+        'offline_transactions',
+        WalletTransaction.fromDbMap(row).toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    await db.execute('DROP TABLE offline_transactions_v3');
+    await db.delete('wallet');
   }
 
   Future<void> initialize() async {
@@ -103,61 +131,12 @@ class DatabaseHelper {
     return AuthSession.fromDbMap(rows.first);
   }
 
-  Future<void> saveWallet(Wallet wallet) async {
-    final db = await database;
-    await db.insert(
-      'wallet',
-      wallet.toDbMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-  }
-
   Future<Wallet?> getWallet(String userId) async {
-    final db = await database;
-    final rows =
-        await db.query('wallet', where: 'user_id = ?', whereArgs: [userId]);
-    if (rows.isEmpty) {
-      return null;
-    }
-    return Wallet.fromDbMap(rows.first);
-  }
-
-  Future<void> updateWalletBalances({
-    required String userId,
-    int? onlineBalance,
-    int? offlineBalance,
-    String? lastSyncedAt,
-  }) async {
-    final existing = await getWallet(userId);
-    final wallet = (existing ??
-            Wallet(
-              userId: userId,
-              onlineBalance: 0,
-              offlineBalance: 0,
-              lastSyncedAt: null,
-            ))
-        .copyWith(
-      onlineBalance: onlineBalance,
-      offlineBalance: offlineBalance,
-      lastSyncedAt: lastSyncedAt,
-    );
-    await saveWallet(wallet);
-  }
-
-  Future<void> upsertOfflineTransaction(WalletTransaction transaction) async {
-    final db = await database;
-    await db.insert(
-      'offline_transactions',
-      transaction.toDbMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    return _wallet(await database, userId);
   }
 
   Future<List<WalletTransaction>> getTransactions() async {
-    final db = await database;
-    final rows =
-        await db.query('offline_transactions', orderBy: 'timestamp DESC');
-    return rows.map(WalletTransaction.fromDbMap).toList();
+    return _transactions(await database);
   }
 
   Future<List<WalletTransaction>> getPendingTransactions() async {
@@ -171,39 +150,98 @@ class DatabaseHelper {
     return rows.map(WalletTransaction.fromDbMap).toList();
   }
 
-  Future<WalletTransaction?> getTransactionById(String transactionId) async {
+  /// Saves the payment only if the spendable offline balance covers it. The
+  /// check and the save are one transaction, so two taps cannot both pass.
+  Future<bool> addOutgoingPayment(WalletTransaction payment) async {
     final db = await database;
-    final rows = await db.query(
-      'offline_transactions',
-      where: 'transaction_id = ?',
-      whereArgs: [transactionId],
-      limit: 1,
-    );
-    if (rows.isEmpty) {
-      return null;
-    }
-    return WalletTransaction.fromDbMap(rows.first);
+    return db.transaction((txn) async {
+      final wallet = await _wallet(txn, payment.fromUserId);
+      if (wallet == null) {
+        return false;
+      }
+      final left = spendableOffline(
+          wallet, await _transactions(txn), payment.fromUserId);
+      if (payment.amount <= 0 || payment.amount > left) {
+        return false;
+      }
+      await txn.insert('offline_transactions', payment.toDbMap());
+      return true;
+    });
   }
 
-  Future<void> updateTransactionSyncResult({
-    required String transactionId,
-    required OfflineTransactionStatus status,
-    String? rejectionReason,
+  /// Saves a received payment unless its id was already scanned.
+  Future<bool> addIncomingPayment(WalletTransaction payment) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'offline_transactions',
+        where: 'transaction_id = ?',
+        whereArgs: [payment.transactionId],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        return false;
+      }
+      await txn.insert('offline_transactions', payment.toDbMap());
+      return true;
+    });
+  }
+
+  /// Saves what the server said, all at once: sync outcomes, history and
+  /// balances.
+  Future<void> applyServerState({
+    Wallet? wallet,
+    List<SyncResult> results = const [],
+    List<WalletTransaction> history = const [],
   }) async {
     final db = await database;
-    await db.update(
-      'offline_transactions',
-      {
-        'status': switch (status) {
-          OfflineTransactionStatus.pendingSync => 'PENDING_SYNC',
-          OfflineTransactionStatus.confirmed => 'CONFIRMED',
-          OfflineTransactionStatus.rejected => 'REJECTED',
-        },
-        'rejection_reason': rejectionReason,
-      },
-      where: 'transaction_id = ?',
-      whereArgs: [transactionId],
-    );
+    await db.transaction((txn) async {
+      for (final result in results) {
+        final status = result.status.toUpperCase();
+        if (status != 'CONFIRMED' && status != 'REJECTED') {
+          continue;
+        }
+        await txn.update(
+          'offline_transactions',
+          {'status': status, 'rejection_reason': result.rejectionReason},
+          where: 'transaction_id = ? AND status = ?',
+          whereArgs: [result.transactionId, 'PENDING_SYNC'],
+        );
+      }
+      for (final server in history) {
+        final rows = await txn.query(
+          'offline_transactions',
+          where: 'payment_key = ?',
+          whereArgs: [server.paymentKey],
+        );
+        final local =
+            rows.isEmpty ? null : WalletTransaction.fromDbMap(rows.first);
+        await txn.insert(
+          'offline_transactions',
+          mergeWithServer(local, server).toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      if (wallet != null) {
+        await txn.insert(
+          'wallet',
+          wallet.toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<Wallet?> _wallet(DatabaseExecutor db, String userId) async {
+    final rows =
+        await db.query('wallet', where: 'user_id = ?', whereArgs: [userId]);
+    return rows.isEmpty ? null : Wallet.fromDbMap(rows.first);
+  }
+
+  Future<List<WalletTransaction>> _transactions(DatabaseExecutor db) async {
+    final rows =
+        await db.query('offline_transactions', orderBy: 'timestamp DESC');
+    return rows.map(WalletTransaction.fromDbMap).toList();
   }
 
   /// Removes the session, wallet and history together. The signing key is in

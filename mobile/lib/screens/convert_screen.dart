@@ -1,26 +1,21 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/offline_token.dart';
-import '../providers/auth_provider.dart';
 import '../providers/wallet_provider.dart';
+import '../services/sync_service.dart';
 import '../utils/money.dart';
 
-class OfflineTokensScreen extends ConsumerStatefulWidget {
-  const OfflineTokensScreen({super.key});
+class ConvertScreen extends ConsumerStatefulWidget {
+  const ConvertScreen({super.key});
 
   @override
-  ConsumerState<OfflineTokensScreen> createState() =>
-      _OfflineTokensScreenState();
+  ConsumerState<ConvertScreen> createState() => _ConvertScreenState();
 }
 
-class _OfflineTokensScreenState extends ConsumerState<OfflineTokensScreen> {
+class _ConvertScreenState extends ConsumerState<ConvertScreen> {
   final _amountController = TextEditingController(text: '100');
 
   bool _converting = false;
-  List<OfflineToken> _localConversions = const [];
 
   @override
   void dispose() {
@@ -28,29 +23,14 @@ class _OfflineTokensScreenState extends ConsumerState<OfflineTokensScreen> {
     super.dispose();
   }
 
-  Future<void> _convertOnlineToOffline() async {
-    final session = ref.read(authSessionProvider);
-    final wallet = ref.read(walletProvider);
+  Future<void> _convert() async {
+    if (_converting) return;
 
-    if (session == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Wallet session is not ready yet.')),
-      );
-      return;
-    }
-
-    final amountRupees = double.tryParse(_amountController.text.trim()) ?? 0;
-    if (amountRupees <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    final amount = parseRupeesToPaise(_amountController.text) ?? 0;
+    if (amount <= 0) {
+      messenger.showSnackBar(
         const SnackBar(content: Text('Enter a valid amount in rupees.')),
-      );
-      return;
-    }
-
-    final amountPaise = (amountRupees * 100).round();
-    if (wallet.onlineBalance < amountPaise) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Insufficient online balance.')),
       );
       return;
     }
@@ -58,52 +38,24 @@ class _OfflineTokensScreenState extends ConsumerState<OfflineTokensScreen> {
     setState(() {
       _converting = true;
     });
-
-    try {
-      final updatedWallet = wallet.copyWith(
-        onlineBalance: wallet.onlineBalance - amountPaise,
-        offlineBalance: wallet.offlineBalance + amountPaise,
-      );
-
-      await ref.read(databaseHelperProvider).saveWallet(updatedWallet);
-      ref.read(walletProvider.notifier).state = updatedWallet;
-
-      final conversion = OfflineToken(
-        id: 'conversion_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}',
-        ownerUserId: session.userId,
-        amount: amountRupees,
-        status: 'CONVERTED_FOR_TEST',
-        signature: 'LOCAL_CONVERSION',
-        issuedAt: DateTime.now().toUtc().toIso8601String(),
-      );
-
-      setState(() {
-        _localConversions = [conversion, ..._localConversions];
-      });
-
-      if (!mounted) {
-        return;
-      }
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Converted ${formatPaise(amountPaise)} from online to offline balance.',
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _converting = false;
-        });
-      }
-    }
+    final problem =
+        await ref.read(syncServiceProvider).convertToOffline(amount);
+    if (!mounted) return;
+    setState(() {
+      _converting = false;
+    });
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(problem ??
+            'Converted ${formatPaise(amount)} from online to offline balance.'),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final wallet = ref.watch(walletProvider);
+    final spendable = ref.watch(spendableOfflineProvider);
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAFAF7),
@@ -129,7 +81,7 @@ class _OfflineTokensScreenState extends ConsumerState<OfflineTokensScreen> {
                 Expanded(
                   child: _BalanceTile(
                     title: 'Offline balance',
-                    value: formatPaise(wallet.offlineBalance),
+                    value: formatPaise(spendable),
                     icon: Icons.offline_bolt_rounded,
                     color: const Color(0xFF7347D9),
                   ),
@@ -177,7 +129,7 @@ class _OfflineTokensScreenState extends ConsumerState<OfflineTokensScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: _converting ? null : _convertOnlineToOffline,
+                      onPressed: _converting ? null : _convert,
                       icon: const Icon(Icons.swap_horiz_rounded),
                       label: Text(
                         _converting
@@ -189,89 +141,6 @@ class _OfflineTokensScreenState extends ConsumerState<OfflineTokensScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 24),
-            Text(
-              'Recent Test Conversions',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: const Color(0xFF0A2E20),
-                    fontWeight: FontWeight.w900,
-                  ),
-            ),
-            const SizedBox(height: 10),
-            if (_localConversions.isEmpty)
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFEEF1EA)),
-                ),
-                child: Text(
-                  'No conversions yet. Convert an amount above to test the new balance flow.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: const Color(0xFF687A72),
-                        fontWeight: FontWeight.w600,
-                      ),
-                ),
-              )
-            else
-              ..._localConversions.map(
-                (conversion) => Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: const Color(0xFFEEF1EA)),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDFF6F5),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: const Icon(
-                          Icons.swap_horiz_rounded,
-                          color: Color(0xFF007A52),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Moved Rs. ${conversion.amount.toStringAsFixed(2)}',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleSmall
-                                  ?.copyWith(
-                                    color: const Color(0xFF0A2E20),
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              conversion.issuedAt,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodySmall
-                                  ?.copyWith(
-                                    color: const Color(0xFF687A72),
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      _StatusPill(label: conversion.status),
-                    ],
-                  ),
-                ),
-              ),
           ],
         ),
       ),
@@ -320,7 +189,7 @@ class _ConvertHeader extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'Prepare offline tokens for QR payments',
+                  'Get money ready for QR payments',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: const Color(0xFFBFF7D8),
                         fontWeight: FontWeight.w600,
@@ -369,7 +238,7 @@ class _InfoCard extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'This test flow moves value from online balance into offline balance locally so you can try offline payments before full server sync is finalized.',
+              'Offline balance is what you can pay with a QR code when there is no connection. Converting needs a connection.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: const Color(0xFF073B2A),
                     fontWeight: FontWeight.w700,
@@ -443,26 +312,3 @@ class _BalanceTile extends StatelessWidget {
   }
 }
 
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-      decoration: BoxDecoration(
-        color: const Color(0xFFDFF6F5),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: const Color(0xFF007A52),
-              fontWeight: FontWeight.w900,
-            ),
-      ),
-    );
-  }
-}

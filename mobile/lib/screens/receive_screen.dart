@@ -6,12 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-import '../crypto/signer.dart';
 import '../models/payment_request.dart';
 import '../models/transaction.dart';
 import '../providers/auth_provider.dart';
-import '../providers/transactions_provider.dart';
-import '../providers/wallet_provider.dart';
+import '../services/payment_service.dart';
 import '../services/sync_service.dart';
 import '../utils/money.dart';
 import '../utils/time.dart';
@@ -25,7 +23,6 @@ class ReceiveScreen extends ConsumerStatefulWidget {
 
 class _ReceiveScreenState extends ConsumerState<ReceiveScreen> {
   final _amountController = TextEditingController(text: '0.00');
-  final _signer = Signer();
 
   PaymentRequest? _paymentRequest;
   Timer? _countdownTimer;
@@ -109,7 +106,6 @@ class _ReceiveScreenState extends ConsumerState<ReceiveScreen> {
 
   Future<void> _handleConfirmationPayload(String payload) async {
     final session = ref.read(authSessionProvider);
-    final wallet = ref.read(walletProvider);
     if (session == null || _paymentRequest == null) {
       _showError('Generate a payment request before scanning confirmation.');
       return;
@@ -135,6 +131,10 @@ class _ReceiveScreenState extends ConsumerState<ReceiveScreen> {
         createdAt: utcIsoTimestamp(DateTime.now().toUtc()),
       );
 
+      if (transaction.amount <= 0 ||
+          transaction.fromUserId == session.userId) {
+        throw const FormatException('Payment details are not valid.');
+      }
       if (transaction.toUserId != session.userId) {
         throw const FormatException('This payment was meant for another user.');
       }
@@ -150,15 +150,7 @@ class _ReceiveScreenState extends ConsumerState<ReceiveScreen> {
         throw const FormatException('Confirmation QR is too old.');
       }
 
-      final existing = await ref
-          .read(databaseHelperProvider)
-          .getTransactionById(transaction.transactionId);
-      if (existing != null) {
-        throw const FormatException(
-            'This transaction has already been scanned.');
-      }
-
-      final isValid = await _signer.verify(
+      final isValid = await ref.read(signerProvider).verify(
         payload: transaction.canonicalString,
         signature: transaction.signature,
         publicKey: transaction.fromPublicKey,
@@ -168,20 +160,15 @@ class _ReceiveScreenState extends ConsumerState<ReceiveScreen> {
         throw const FormatException('Signature verification failed.');
       }
 
-      final db = ref.read(databaseHelperProvider);
-      await db.upsertOfflineTransaction(transaction);
-      await db.updateWalletBalances(
-        userId: session.userId,
-        offlineBalance: wallet.offlineBalance + transaction.amount,
-      );
-
-      ref.read(walletProvider.notifier).state = wallet.copyWith(
-        offlineBalance: wallet.offlineBalance + transaction.amount,
-      );
-      ref.read(transactionsProvider.notifier).state =
-          await db.getTransactions();
+      if (!await ref
+          .read(paymentServiceProvider)
+          .receiveOffline(transaction)) {
+        throw const FormatException(
+            'This transaction has already been scanned.');
+      }
+      if (!mounted) return;
       _statusMessage =
-          'Received ${formatPaise(transaction.amount)} offline. Pending sync.';
+          'Received ${formatPaise(transaction.amount)}. Pending: you can spend it after it syncs.';
       setState(() {
         _paymentRequest = null;
       });

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../db/ledger.dart';
 import '../models/transaction.dart';
 import '../providers/auth_provider.dart';
 import '../providers/transactions_provider.dart';
@@ -69,6 +70,7 @@ class HistoryScreen extends ConsumerWidget {
     return transactions.where((transaction) {
       final localTime = transaction.timestampUtc.toLocal();
       return _isSent(transaction, currentUserId) &&
+          transaction.status != OfflineTransactionStatus.rejected &&
           localTime.year == now.year &&
           localTime.month == now.month &&
           localTime.day == now.day;
@@ -83,6 +85,7 @@ class HistoryScreen extends ConsumerWidget {
     return transactions.where((transaction) {
       final localTime = transaction.timestampUtc.toLocal();
       return _isSent(transaction, currentUserId) &&
+          transaction.status != OfflineTransactionStatus.rejected &&
           localTime.year == now.year &&
           localTime.month == now.month;
     }).fold(0, (total, transaction) => total + transaction.amount);
@@ -349,7 +352,12 @@ class _TransactionList extends StatelessWidget {
     List<WalletTransaction> transactions,
     String currentUserId,
   ) {
-    return transactions.fold(0, (total, transaction) {
+    // Rejected payments never count, and incoming money only once it settles.
+    final counted = transactions.where((transaction) =>
+        transaction.status == OfflineTransactionStatus.confirmed ||
+        (transaction.status == OfflineTransactionStatus.pendingSync &&
+            _isOutgoing(transaction, currentUserId)));
+    return counted.fold(0, (total, transaction) {
       final signedAmount = _isOutgoing(transaction, currentUserId)
           ? -transaction.amount
           : transaction.amount;
@@ -424,14 +432,18 @@ class _TransactionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final localTime = transaction.timestampUtc.toLocal();
     final statusLabel = switch (transaction.status) {
-      OfflineTransactionStatus.pendingSync => 'Pending sync',
+      OfflineTransactionStatus.pendingSync => 'Pending',
       OfflineTransactionStatus.confirmed => 'Confirmed',
       OfflineTransactionStatus.rejected => 'Rejected',
     };
     final title = isOutgoing ? 'Payment sent' : 'Payment received';
     final amount = formatPaise(transaction.amount).replaceFirst('Rs.', '₹');
-    final amountColor =
-        isOutgoing ? const Color(0xFF111111) : const Color(0xFF007A3D);
+    final rejected = transaction.status == OfflineTransactionStatus.rejected;
+    final amountColor = rejected
+        ? const Color(0xFF9A9A9A)
+        : isOutgoing
+            ? const Color(0xFF111111)
+            : const Color(0xFF007A3D);
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -484,6 +496,13 @@ class _TransactionRow extends StatelessWidget {
                         fontWeight: FontWeight.w500,
                       ),
                 ),
+                if (rejected)
+                  Text(
+                    rejectionText(transaction.rejectionReason),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: const Color(0xFFB3261E),
+                        ),
+                  ),
               ],
             ),
           ),

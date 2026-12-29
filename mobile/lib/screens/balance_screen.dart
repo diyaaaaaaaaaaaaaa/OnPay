@@ -5,9 +5,7 @@ import '../providers/auth_provider.dart';
 import '../providers/wallet_provider.dart';
 import '../services/sync_service.dart';
 import '../utils/money.dart';
-import 'offline_tokens_screen.dart';
-
-bool get _enableConversionForTesting => true;
+import 'convert_screen.dart';
 
 class BalanceScreen extends ConsumerWidget {
   const BalanceScreen({super.key});
@@ -16,6 +14,8 @@ class BalanceScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final wallet = ref.watch(walletProvider);
     final session = ref.watch(authSessionProvider);
+    final spendable = ref.watch(spendableOfflineProvider);
+    final incoming = ref.watch(pendingIncomingProvider);
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAFAF7),
@@ -25,10 +25,8 @@ class BalanceScreen extends ConsumerWidget {
           builder: (context, snapshot) {
             final isOnline = snapshot.data ?? false;
             final hasServerSession = session?.token.isNotEmpty ?? false;
-            final enableConversionForTesting = _enableConversionForTesting;
-            final canConvert =
-                enableConversionForTesting || (isOnline && hasServerSession);
-            final totalBalance = wallet.onlineBalance + wallet.offlineBalance;
+            final canConvert = isOnline && hasServerSession;
+            final totalBalance = wallet.onlineBalance + spendable;
 
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
@@ -55,28 +53,32 @@ class BalanceScreen extends ConsumerWidget {
                     Expanded(
                       child: _BalanceSplitCard(
                         title: 'Offline',
-                        amount: formatPaise(wallet.offlineBalance),
-                        subtitle: 'QR-ready',
+                        amount: formatPaise(spendable),
+                        subtitle: 'Spendable by QR',
                         icon: Icons.offline_bolt_rounded,
                         color: const Color(0xFF7347D9),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                _OfflineTokenToolCard(
-                  enabled: canConvert,
-                  statusText: _conversionStatusText(
-                    isOnline: isOnline,
-                    hasServerSession: hasServerSession,
-                    enableConversionForTesting: enableConversionForTesting,
-                    canConvert: canConvert,
+                if (incoming > 0) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Pending incoming: ${formatPaise(incoming)} (not spendable yet)',
+                    textAlign: TextAlign.center,
                   ),
+                ],
+                const SizedBox(height: 14),
+                _ConvertCard(
+                  enabled: canConvert,
+                  statusText: canConvert
+                      ? 'Connected. You can convert now.'
+                      : 'Needs a connection to the server.',
                   onTap: canConvert
                       ? () {
                           Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (_) => const OfflineTokensScreen(),
+                              builder: (_) => const ConvertScreen(),
                             ),
                           );
                         }
@@ -92,20 +94,6 @@ class BalanceScreen extends ConsumerWidget {
     );
   }
 
-  String _conversionStatusText({
-    required bool isOnline,
-    required bool hasServerSession,
-    required bool enableConversionForTesting,
-    required bool canConvert,
-  }) {
-    if (enableConversionForTesting && !(isOnline && hasServerSession)) {
-      return 'Test mode is enabled for local token conversion.';
-    }
-    if (canConvert) {
-      return 'Connected. You can mint offline tokens now.';
-    }
-    return 'Available when the wallet is connected to the server.';
-  }
 }
 
 class _BalanceHeader extends StatelessWidget {
@@ -337,8 +325,8 @@ class _BalanceSplitCard extends StatelessWidget {
   }
 }
 
-class _OfflineTokenToolCard extends StatelessWidget {
-  const _OfflineTokenToolCard({
+class _ConvertCard extends StatelessWidget {
+  const _ConvertCard({
     required this.enabled,
     required this.statusText,
     required this.onTap,
@@ -394,7 +382,7 @@ class _OfflineTokenToolCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Offline token tools',
+                      'Convert to Offline',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                             color: const Color(0xFF073B2A),
                             fontWeight: FontWeight.w900,
@@ -402,7 +390,7 @@ class _OfflineTokenToolCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      'Convert online balance into offline tokens.',
+                      'Move money from online to offline balance.',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: const Color(0xFF21483A),
                             fontWeight: FontWeight.w700,

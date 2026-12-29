@@ -4,17 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:uuid/uuid.dart';
 
-import '../crypto/signer.dart';
 import '../models/payment_request.dart';
 import '../models/transaction.dart';
 import '../providers/auth_provider.dart';
-import '../providers/transactions_provider.dart';
 import '../providers/wallet_provider.dart';
+import '../services/payment_service.dart';
 import '../services/sync_service.dart';
 import '../utils/money.dart';
-import '../utils/time.dart';
 
 class SendScreen extends ConsumerStatefulWidget {
   const SendScreen({super.key});
@@ -25,13 +22,12 @@ class SendScreen extends ConsumerStatefulWidget {
 
 class _SendScreenState extends ConsumerState<SendScreen> {
   final _amountController = TextEditingController();
-  final _signer = Signer();
-  final _uuid = const Uuid();
 
   PaymentRequest? _paymentRequest;
   WalletTransaction? _transaction;
   String? _error;
   bool _scannedOnce = false;
+  bool _paying = false;
 
   @override
   void initState() {
@@ -84,8 +80,9 @@ class _SendScreenState extends ConsumerState<SendScreen> {
 
   Future<void> _confirmPayment() async {
     final session = ref.read(authSessionProvider);
-    final wallet = ref.read(walletProvider);
-    final keyPair = await ref.read(keyManagerProvider).ensureKeyPair();
+    if (_paying) {
+      return;
+    }
 
     if (session == null || _paymentRequest == null) {
       setState(() {
@@ -101,62 +98,34 @@ class _SendScreenState extends ConsumerState<SendScreen> {
       });
       return;
     }
-    if (wallet.offlineBalance < amount) {
+
+    setState(() {
+      _paying = true;
+    });
+    final WalletTransaction? signedTransaction;
+    try {
+      signedTransaction = await ref
+          .read(paymentServiceProvider)
+          .payOffline(toUserId: _paymentRequest!.toUserId, amount: amount);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _paying = false;
+        });
+      }
+    }
+    if (!mounted) return;
+    if (signedTransaction == null) {
       setState(() {
         _error = 'Insufficient offline balance.';
       });
       return;
     }
 
-    final timestamp = utcIsoTimestamp(DateTime.now().toUtc());
-    final transaction = WalletTransaction(
-      transactionId: _uuid.v4(),
-      fromUserId: session.userId,
-      toUserId: _paymentRequest!.toUserId,
-      amount: amount,
-      currency: 'INR',
-      timestamp: timestamp,
-      fromPublicKey: keyPair.publicKey,
-      signature: '',
-      direction: OfflineTransactionDirection.sent,
-      status: OfflineTransactionStatus.pendingSync,
-      createdAt: timestamp,
-    );
-
-    final signature = await _signer.sign(
-      payload: transaction.canonicalString,
-      privateKey: keyPair.privateKey,
-      publicKey: keyPair.publicKey,
-    );
-
-    final signedTransaction = WalletTransaction(
-      transactionId: transaction.transactionId,
-      fromUserId: transaction.fromUserId,
-      toUserId: transaction.toUserId,
-      amount: transaction.amount,
-      currency: transaction.currency,
-      timestamp: transaction.timestamp,
-      fromPublicKey: transaction.fromPublicKey,
-      signature: signature,
-      direction: transaction.direction,
-      status: transaction.status,
-      createdAt: transaction.createdAt,
-    );
-
-    final db = ref.read(databaseHelperProvider);
-    await db.upsertOfflineTransaction(signedTransaction);
-    await db.updateWalletBalances(
-      userId: session.userId,
-      offlineBalance: wallet.offlineBalance - amount,
-    );
-
-    ref.read(walletProvider.notifier).state = wallet.copyWith(
-      offlineBalance: wallet.offlineBalance - amount,
-    );
-    ref.read(transactionsProvider.notifier).state = await db.getTransactions();
-
     setState(() {
       _transaction = signedTransaction;
+      // A request is paid once; scan again to pay again.
+      _paymentRequest = null;
       _error = null;
     });
 
@@ -165,7 +134,7 @@ class _SendScreenState extends ConsumerState<SendScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final wallet = ref.watch(walletProvider);
+    final spendable = ref.watch(spendableOfflineProvider);
 
     return Scaffold(
       backgroundColor: const Color(0xFFEFEFEE),
@@ -182,7 +151,7 @@ class _SendScreenState extends ConsumerState<SendScreen> {
             const SizedBox(height: 16),
             _BalanceHero(
               label: 'Offline balance',
-              amount: formatPaise(wallet.offlineBalance),
+              amount: formatPaise(spendable),
               icon: Icons.offline_bolt_rounded,
             ),
             const SizedBox(height: 12),
@@ -221,7 +190,7 @@ class _SendScreenState extends ConsumerState<SendScreen> {
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton(
-                        onPressed: _confirmPayment,
+                        onPressed: _paying ? null : _confirmPayment,
                         child: Builder(builder: (_) {
                           final displayedPaise =
                               parseRupeesToPaise(_amountController.text) ?? 0;

@@ -4,8 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/app_mode_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/session_guard.dart';
-import '../providers/transactions_provider.dart';
 import '../providers/wallet_provider.dart';
+import '../services/sync_service.dart';
 import '../utils/money.dart';
 
 class OnlinePaymentScreen extends ConsumerStatefulWidget {
@@ -60,10 +60,7 @@ class _OnlinePaymentScreenState extends ConsumerState<OnlinePaymentScreen> {
                 ),
           );
 
-      ref.invalidate(walletBootstrapProvider);
-      ref.invalidate(transactionsBootstrapProvider);
-      await ref.read(walletBootstrapProvider.future);
-      await ref.read(transactionsBootstrapProvider.future);
+      await ref.read(syncServiceProvider).syncIfOnline();
 
       if (!mounted) {
         return;

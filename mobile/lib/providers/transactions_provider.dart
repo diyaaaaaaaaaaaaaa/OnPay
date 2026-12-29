@@ -10,35 +10,12 @@ final transactionsProvider =
 final transactionsBootstrapProvider =
     FutureProvider<List<WalletTransaction>>((ref) async {
   final db = ref.read(databaseHelperProvider);
-  final session = ref.read(authSessionProvider);
   final guard = ref.read(sessionGuardProvider);
   final epoch = guard.epoch;
 
-  final cached = await db.getTransactions();
+  // Read inside the lock, so an older copy can't replace a newer one.
   await guard.apply(epoch, () async {
-    ref.read(transactionsProvider.notifier).state = cached;
+    ref.read(transactionsProvider.notifier).state = await db.getTransactions();
   });
-
-  if (session == null || session.token.isEmpty) {
-    return cached;
-  }
-
-  try {
-    final remoteTransactions = await guard.authorized(
-      session.token,
-      () => ref.read(apiServiceProvider).fetchTransactions(
-            token: session.token,
-          ),
-    );
-    await guard.apply(epoch, () async {
-      for (final transaction in remoteTransactions) {
-        await db.upsertOfflineTransaction(transaction);
-      }
-      ref.read(transactionsProvider.notifier).state = remoteTransactions;
-    });
-  } catch (_) {
-    // Keep cached transactions when backend fetch fails.
-  }
-
   return ref.read(transactionsProvider);
 });

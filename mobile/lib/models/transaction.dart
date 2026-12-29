@@ -76,6 +76,16 @@ class WalletTransaction {
 
   DateTime get timestampUtc => DateTime.parse(timestamp).toUtc();
 
+  /// Tells payments apart. The id alone is not enough, because a sender can
+  /// reuse one. The time is compared as an instant, not as text.
+  String get paymentKey => [
+        transactionId,
+        fromUserId,
+        toUserId,
+        amount,
+        DateTime.tryParse(timestamp)?.millisecondsSinceEpoch ?? timestamp,
+      ].join('|');
+
   factory WalletTransaction.fromApiMap(Map<String, dynamic> map) {
     return WalletTransaction(
       transactionId: (map['transaction_id'] ?? map['id'] ?? '').toString(),
@@ -147,6 +157,7 @@ class WalletTransaction {
 
   Map<String, Object?> toDbMap() {
     return {
+      'payment_key': paymentKey,
       'transaction_id': transactionId,
       'from_user_id': fromUserId,
       'to_user_id': toUserId,
@@ -162,10 +173,10 @@ class WalletTransaction {
     };
   }
 
-  WalletTransaction copyWith({
-    OfflineTransactionStatus? status,
+  WalletTransaction withOutcome(
+    OfflineTransactionStatus status,
     String? rejectionReason,
-  }) {
+  ) {
     return WalletTransaction(
       transactionId: transactionId,
       fromUserId: fromUserId,
@@ -176,8 +187,8 @@ class WalletTransaction {
       fromPublicKey: fromPublicKey,
       signature: signature,
       direction: direction,
-      status: status ?? this.status,
-      rejectionReason: rejectionReason ?? this.rejectionReason,
+      status: status,
+      rejectionReason: rejectionReason,
       createdAt: createdAt,
     );
   }
