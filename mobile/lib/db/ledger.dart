@@ -24,6 +24,49 @@ int spendableOffline(
   return left < 0 ? 0 : left;
 }
 
+/// The server's online balance minus online payments still being checked, which
+/// may or may not have gone through.
+int availableOnline(
+  Wallet wallet,
+  Iterable<WalletTransaction> transactions,
+  String userId,
+) {
+  final held = checkingPayments(transactions, userId)
+      .fold(0, (total, t) => total + t.amount);
+  final left = wallet.onlineBalance - held;
+  return left < 0 ? 0 : left;
+}
+
+Iterable<WalletTransaction> checkingPayments(
+  Iterable<WalletTransaction> transactions,
+  String userId,
+) {
+  return transactions.where((t) =>
+      t.status == OfflineTransactionStatus.checking && t.fromUserId == userId);
+}
+
+/// Whether a new online payment may be saved and sent.
+enum OnlineStart { saved, alreadyChecking, notEnough }
+
+/// Only one online payment is in doubt at a time, so it can't be sent twice by
+/// accident.
+OnlineStart checkOnlineStart(
+  Wallet? wallet,
+  Iterable<WalletTransaction> transactions,
+  WalletTransaction payment,
+) {
+  final userId = payment.fromUserId;
+  if (checkingPayments(transactions, userId).isNotEmpty) {
+    return OnlineStart.alreadyChecking;
+  }
+  if (wallet == null ||
+      payment.amount <= 0 ||
+      payment.amount > availableOnline(wallet, transactions, userId)) {
+    return OnlineStart.notEnough;
+  }
+  return OnlineStart.saved;
+}
+
 /// Money received but not yet settled. It is never spendable.
 int pendingIncoming(
   Iterable<WalletTransaction> transactions,
@@ -53,5 +96,9 @@ String rejectionText(String? reason) => switch (reason) {
       'KEY_MISMATCH' => "Sender's security key was not recognised",
       'EXPIRED' => 'Synced too late (over 7 days)',
       'INVALID_TRANSACTION' => 'Payment details were not valid',
+      'INSUFFICIENT_BALANCE' => 'Not enough online balance',
+      'RECEIVER_NOT_FOUND' => 'No user has that ID',
+      'SELF_PAYMENT' => "You can't pay yourself",
+      'INVALID_REQUEST' => 'Payment details were not valid',
       _ => 'Refused by the server',
     };

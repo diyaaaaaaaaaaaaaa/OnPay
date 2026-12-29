@@ -196,6 +196,108 @@ void main() {
     expect((await helper.getSession())!.userId, alice.userId);
   });
 
+  group('an online payment being checked', () {
+    WalletTransaction checking(String requestId, int amount) =>
+        payment(requestId, amount)
+            .withOutcome(OfflineTransactionStatus.checking, null);
+
+    Future<int> online() async => availableOnline(
+          (await helper.getWallet(alice.userId))!,
+          await helper.getTransactions(),
+          alice.userId,
+        );
+
+    /// What the server answers with: its own id and timestamp.
+    final fromServer = WalletTransaction.fromApiMap({
+      'transaction_id': 'server-id',
+      'from_user_id': alice.userId,
+      'to_user_id': bob.userId,
+      'amount': 20000,
+      'timestamp': '2026-01-01T00:00:07.123Z',
+      'direction': 'SENT',
+      'status': 'CONFIRMED',
+    });
+
+    setUp(() => helper.applyServerState(wallet: aliceWallet));
+
+    test('survives a restart, holds its amount and is not synced offline',
+        () async {
+      expect(await helper.addCheckingPayment(checking('r1', 20000)),
+          OnlineStart.saved);
+
+      await helper.close();
+      await helper.initialize();
+
+      final row = (await helper.getTransactions()).single;
+      expect(row.status, OfflineTransactionStatus.checking);
+      expect(row.transactionId, 'r1');
+      expect(await online(), 480000);
+      expect(await spendable(), 500000);
+      expect(await helper.getPendingTransactions(), isEmpty);
+    });
+
+    test('stops a second one, even when tapped at the same moment', () async {
+      final starts = await Future.wait([
+        helper.addCheckingPayment(checking('r1', 100)),
+        helper.addCheckingPayment(checking('r2', 100)),
+      ]);
+
+      expect(starts,
+          unorderedEquals([OnlineStart.saved, OnlineStart.alreadyChecking]));
+      expect(await helper.getTransactions(), hasLength(1));
+    });
+
+    test('is not saved without enough online balance', () async {
+      expect(await helper.addCheckingPayment(checking('r1', 500001)),
+          OnlineStart.notEnough);
+      expect(await helper.getTransactions(), isEmpty);
+    });
+
+    for (final alreadyInHistory in [false, true]) {
+      test(
+          'becomes the confirmed payment once'
+          '${alreadyInHistory ? ', even if history loaded it first' : ''}',
+          () async {
+        await helper.addCheckingPayment(checking('r1', 20000));
+        if (alreadyInHistory) {
+          await helper.applyServerState(history: [fromServer]);
+        }
+
+        await helper.confirmCheckingPayment('r1',
+            payment: fromServer,
+            wallet: aliceWallet.copyWith(onlineBalance: 480000));
+
+        final row = (await helper.getTransactions()).single;
+        expect(row.transactionId, 'server-id');
+        expect(row.status, OfflineTransactionStatus.confirmed);
+        expect(await online(), 480000);
+      });
+    }
+
+    test('is shown as failed when refused, and frees its amount', () async {
+      await helper.addCheckingPayment(checking('r1', 20000));
+
+      await helper.failCheckingPayment('r1', 'INSUFFICIENT_BALANCE');
+
+      final row = (await helper.getTransactions()).single;
+      expect(row.status, OfflineTransactionStatus.rejected);
+      expect(rejectionText(row.rejectionReason), 'Not enough online balance');
+      expect(await online(), 500000);
+      expect(await helper.addCheckingPayment(checking('r2', 100)),
+          OnlineStart.saved);
+    });
+
+    test('can be removed, leaving other payments alone', () async {
+      await helper.addOutgoingPayment(payment('offline', 100));
+      await helper.addCheckingPayment(checking('r1', 200));
+
+      await helper.removeCheckingPayment('r1');
+      await helper.removeCheckingPayment('offline');
+
+      expect((await helper.getTransactions()).single.transactionId, 'offline');
+    });
+  });
+
   test('server outcomes and history update a payment without copying it',
       () async {
     await helper.applyServerState(wallet: aliceWallet);

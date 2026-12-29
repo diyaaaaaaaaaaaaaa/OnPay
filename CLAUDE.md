@@ -15,6 +15,7 @@ The developer is on Windows with PowerShell. Keep this file updated as bugs get 
 - Local payments are keyed by id, sender, receiver, amount and time (database version 4).
 - `POST /api/transactions` accepts an optional `requestId` (UUID), unique per sender (migration 004). A repeat returns the original; other details get 409; a refused payment does not use the ID. The app does not send it yet.
 - Errors are `{ message, code }` (`backend/src/utils/app-error.ts`, table in backend/README.md). Unexpected ones are 500 `SERVER_ERROR`. The app still matches some messages word for word and reads 401 as "session expired", so wrong password stays 400.
+- App: an online payment in doubt is a row with status `CHECKING`, its id being the request ID. It holds online money (`availableOnline`), is never sent by offline sync, and only one is allowed at a time. Sending and re-checking are not wired up yet (Part B2).
 - The backend needs Node 22.12+ because `@noble/ed25519` is ESM-only.
 - Login: `screens/auth_screen.dart` and `providers/auth_controller_provider.dart`. A session with an empty token means "expired".
 - Every server reply that writes account data goes through `providers/session_guard.dart` (`authorized` for the request, `apply` for the write), so late replies are dropped after logout.

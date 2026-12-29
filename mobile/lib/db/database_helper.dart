@@ -175,6 +175,70 @@ class DatabaseHelper {
     });
   }
 
+  /// Saves an online payment as being checked. It must be saved before it is
+  /// sent, so that a lost reply or a killed app cannot forget it.
+  Future<OnlineStart> addCheckingPayment(WalletTransaction payment) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final start = checkOnlineStart(
+        await _wallet(txn, payment.fromUserId),
+        await _transactions(txn),
+        payment,
+      );
+      if (start == OnlineStart.saved) {
+        await txn.insert('offline_transactions', payment.toDbMap());
+      }
+      return start;
+    });
+  }
+
+  /// The server has the payment: its copy replaces ours, together with the
+  /// balances that include it.
+  Future<void> confirmCheckingPayment(
+    String requestId, {
+    required WalletTransaction payment,
+    required Wallet wallet,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _deleteChecking(txn, requestId);
+      await txn.insert(
+        'offline_transactions',
+        payment.toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.insert(
+        'wallet',
+        wallet.toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
+  }
+
+  /// The server refused the payment, so no money moved.
+  Future<void> failCheckingPayment(String requestId, String code) async {
+    final db = await database;
+    await db.update(
+      'offline_transactions',
+      {'status': 'REJECTED', 'rejection_reason': code},
+      where: 'transaction_id = ? AND status = ?',
+      whereArgs: [requestId, 'CHECKING'],
+    );
+  }
+
+  /// Forgets a payment whose outcome is to be read from the history instead.
+  Future<void> removeCheckingPayment(String requestId) async {
+    await _deleteChecking(await database, requestId);
+  }
+
+  Future<void> _deleteChecking(DatabaseExecutor db, String requestId) async {
+    await db.delete(
+      'offline_transactions',
+      where: 'transaction_id = ? AND status = ?',
+      whereArgs: [requestId, 'CHECKING'],
+    );
+  }
+
   /// Saves a received payment unless its id was already scanned.
   Future<bool> addIncomingPayment(WalletTransaction payment) async {
     final db = await database;

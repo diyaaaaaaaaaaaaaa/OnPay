@@ -112,6 +112,43 @@ class FakeDatabase implements DatabaseHelper {
   }
 
   @override
+  Future<OnlineStart> addCheckingPayment(WalletTransaction payment) async {
+    final start = checkOnlineStart(wallet, rows, payment);
+    if (start == OnlineStart.saved) {
+      add(payment);
+    }
+    return start;
+  }
+
+  @override
+  Future<void> confirmCheckingPayment(
+    String requestId, {
+    required WalletTransaction payment,
+    required Wallet wallet,
+  }) async {
+    await removeCheckingPayment(requestId);
+    add(payment);
+    this.wallet = wallet;
+  }
+
+  @override
+  Future<void> failCheckingPayment(String requestId, String code) async {
+    for (final t in rows) {
+      if (t.transactionId == requestId &&
+          t.status == OfflineTransactionStatus.checking) {
+        add(t.withOutcome(OfflineTransactionStatus.rejected, code));
+      }
+    }
+  }
+
+  @override
+  Future<void> removeCheckingPayment(String requestId) async {
+    _rows.removeWhere((_, t) =>
+        t.transactionId == requestId &&
+        t.status == OfflineTransactionStatus.checking);
+  }
+
+  @override
   Future<bool> addIncomingPayment(WalletTransaction payment) async {
     if (rows.any((t) => t.transactionId == payment.transactionId)) {
       return false;

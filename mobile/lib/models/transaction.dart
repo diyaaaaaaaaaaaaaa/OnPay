@@ -4,6 +4,10 @@ enum OfflineTransactionStatus {
   pendingSync,
   confirmed,
   rejected,
+
+  /// An online payment whose result isn't known yet. The row's id is the
+  /// request ID, and it is only ever stored on this phone.
+  checking,
 }
 
 enum OfflineTransactionDirection {
@@ -19,6 +23,8 @@ OfflineTransactionStatus offlineTransactionStatusFromString(String rawStatus) {
       return OfflineTransactionStatus.confirmed;
     case 'REJECTED':
       return OfflineTransactionStatus.rejected;
+    case 'CHECKING':
+      return OfflineTransactionStatus.checking;
     default:
       throw ArgumentError('Unknown transaction status: $rawStatus');
   }
@@ -201,6 +207,8 @@ class WalletTransaction {
         return 'CONFIRMED';
       case OfflineTransactionStatus.rejected:
         return 'REJECTED';
+      case OfflineTransactionStatus.checking:
+        return 'CHECKING';
     }
   }
 }

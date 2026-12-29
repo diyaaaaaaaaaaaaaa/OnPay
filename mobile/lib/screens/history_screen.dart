@@ -435,6 +435,7 @@ class _TransactionRow extends StatelessWidget {
       OfflineTransactionStatus.pendingSync => 'Pending',
       OfflineTransactionStatus.confirmed => 'Confirmed',
       OfflineTransactionStatus.rejected => 'Rejected',
+      OfflineTransactionStatus.checking => 'Checking payment',
     };
     final title = isOutgoing ? 'Payment sent' : 'Payment received';
     final amount = formatPaise(transaction.amount).replaceFirst('Rs.', '₹');
