@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/app_mode_provider.dart';
+import '../providers/auth_controller_provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/session_guard.dart';
+import 'auth_screen.dart';
 import 'balance_screen.dart';
 import 'history_screen.dart';
 import 'online_payment_screen.dart';
@@ -18,10 +21,9 @@ class HomeScreen extends ConsumerWidget {
     final appMode = ref.watch(appModeProvider);
     final isOnline = appMode == AppMode.online;
     final isSyncing = appMode == AppMode.syncing || appMode == AppMode.checking;
-    final walletLabel = session?.name.isNotEmpty == true
-        ? session!.name
-        : 'Wallet ${session?.userId.split('_').last ?? '4206'}';
-    final walletId = session?.userId ?? 'local_wallet';
+    final walletLabel = session?.name ?? '';
+    final walletId = session?.userId ?? '';
+    final sessionExpired = session != null && session.token.isEmpty;
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAFAF7),
@@ -32,6 +34,21 @@ class HomeScreen extends ConsumerWidget {
             child: ListView(
               padding: const EdgeInsets.only(bottom: 96),
               children: [
+                if (sessionExpired)
+                  MaterialBanner(
+                    content: const Text('Session expired, log in to sync'),
+                    leading: const Icon(Icons.lock_clock_rounded),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const LoginAgainScreen(),
+                          ),
+                        ),
+                        child: const Text('Log in'),
+                      ),
+                    ],
+                  ),
                 Container(
                   padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
                   decoration: const BoxDecoration(
@@ -49,6 +66,7 @@ class HomeScreen extends ConsumerWidget {
                   child: Column(
                     children: [
                       _HeroHeader(
+                        onLogout: () => _logout(context, ref),
                         mode: appMode,
                         walletLabel: walletLabel,
                         onSync: isSyncing ? null : () => _syncNow(context, ref),
@@ -185,7 +203,57 @@ class HomeScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _logout(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Log out?'),
+        content: const Text(
+            'Your wallet and history will be removed from this phone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Log out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    // Blocks new payments while the last ones sync.
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final messenger = ScaffoldMessenger.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: Center(child: CircularProgressIndicator()),
+      ),
+    );
+    String? refusal;
+    try {
+      refusal = await ref.read(authControllerProvider.notifier).logout();
+    } catch (_) {
+      refusal = 'Could not log out. Try again.';
+    }
+    navigator.pop();
+    if (refusal != null) {
+      messenger.showSnackBar(SnackBar(content: Text(refusal)));
+    }
+  }
+
   Future<void> _syncNow(BuildContext context, WidgetRef ref) async {
+    if (ref.read(authSessionProvider)?.token.isEmpty ?? true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Session expired, log in to sync')),
+      );
+      return;
+    }
     try {
       final result = await ref.read(appModeProvider.notifier).syncNow();
       if (!context.mounted) return;
@@ -206,7 +274,11 @@ class HomeScreen extends ConsumerWidget {
     } catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Sync failed: ${error.toString()}')),
+        SnackBar(
+          content: Text(isUnauthorized(error)
+              ? 'Session expired, log in to sync'
+              : 'Sync failed: $error'),
+        ),
       );
     }
   }
@@ -217,11 +289,13 @@ class _HeroHeader extends StatelessWidget {
     required this.mode,
     required this.walletLabel,
     required this.onSync,
+    required this.onLogout,
   });
 
   final AppMode mode;
   final String walletLabel;
   final VoidCallback? onSync;
+  final VoidCallback onLogout;
 
   @override
   Widget build(BuildContext context) {
@@ -253,6 +327,12 @@ class _HeroHeader extends StatelessWidget {
               ),
               icon: const Icon(Icons.sync_rounded, size: 15),
               label: const Text('Sync'),
+            ),
+            IconButton(
+              onPressed: onLogout,
+              tooltip: 'Log out',
+              color: Colors.white,
+              icon: const Icon(Icons.logout_rounded, size: 22),
             ),
           ],
         ),

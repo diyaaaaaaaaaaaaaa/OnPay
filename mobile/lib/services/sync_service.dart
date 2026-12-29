@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/transaction.dart';
 import '../providers/auth_provider.dart';
+import '../providers/session_guard.dart';
 import '../providers/transactions_provider.dart';
 import '../providers/wallet_provider.dart';
 import 'connectivity_service.dart';
@@ -26,6 +27,8 @@ class SyncService {
     if (session == null || session.token.isEmpty) {
       return null;
     }
+    final guard = _ref.read(sessionGuardProvider);
+    final epoch = guard.epoch;
 
     final isOnline = await _ref.read(connectivityServiceProvider).isOnline();
     if (!isOnline) {
@@ -35,64 +38,78 @@ class SyncService {
     final db = _ref.read(databaseHelperProvider);
     try {
       final pendingTransactions = await db.getPendingTransactions();
+      if (epoch != guard.epoch) {
+        return null;
+      }
       if (pendingTransactions.isEmpty) {
-        final remoteWallet = await _ref.read(apiServiceProvider).fetchWallet(
-              token: session.token,
-              userId: session.userId,
-            );
-        await db.saveWallet(remoteWallet);
-        _ref.read(walletProvider.notifier).state = remoteWallet;
+        final remoteWallet = await guard.authorized(
+          session.token,
+          () => _ref.read(apiServiceProvider).fetchWallet(
+                token: session.token,
+                userId: session.userId,
+              ),
+        );
+        await guard.apply(epoch, () async {
+          await db.saveWallet(remoteWallet);
+          _ref.read(walletProvider.notifier).state = remoteWallet;
+        });
         return null;
       }
 
-      final response = await _ref.read(apiServiceProvider).syncTransactions(
-            token: session.token,
-            transactions: pendingTransactions,
-            userId: session.userId,
-          );
+      final response = await guard.authorized(
+        session.token,
+        () => _ref.read(apiServiceProvider).syncTransactions(
+              token: session.token,
+              transactions: pendingTransactions,
+              userId: session.userId,
+            ),
+      );
 
       int synced = 0;
       int rejected = 0;
 
-      for (final result in response.results) {
-        final existing = await db.getTransactionById(result.transactionId);
-        final status = switch (result.status.toUpperCase()) {
-          'CONFIRMED' => OfflineTransactionStatus.confirmed,
-          'REJECTED' => OfflineTransactionStatus.rejected,
-          _ => OfflineTransactionStatus.pendingSync,
-        };
+      await guard.apply(epoch, () async {
+        for (final result in response.results) {
+          final existing = await db.getTransactionById(result.transactionId);
+          final status = switch (result.status.toUpperCase()) {
+            'CONFIRMED' => OfflineTransactionStatus.confirmed,
+            'REJECTED' => OfflineTransactionStatus.rejected,
+            _ => OfflineTransactionStatus.pendingSync,
+          };
 
-        await db.updateTransactionSyncResult(
-          transactionId: result.transactionId,
-          status: status,
-          rejectionReason: result.rejectionReason,
-        );
+          await db.updateTransactionSyncResult(
+            transactionId: result.transactionId,
+            status: status,
+            rejectionReason: result.rejectionReason,
+          );
 
-        if (status == OfflineTransactionStatus.confirmed) {
-          synced += 1;
-        } else if (status == OfflineTransactionStatus.rejected) {
-          rejected += 1;
-        }
+          if (status == OfflineTransactionStatus.confirmed) {
+            synced += 1;
+          } else if (status == OfflineTransactionStatus.rejected) {
+            rejected += 1;
+          }
 
-        if (existing != null &&
-            status == OfflineTransactionStatus.rejected &&
-            existing.direction == OfflineTransactionDirection.sent) {
-          final wallet = await db.getWallet(session.userId);
-          if (wallet != null) {
-            await db.updateWalletBalances(
-              userId: session.userId,
-              offlineBalance: wallet.offlineBalance + existing.amount,
-            );
+          if (existing != null &&
+              status == OfflineTransactionStatus.rejected &&
+              existing.direction == OfflineTransactionDirection.sent) {
+            final wallet = await db.getWallet(session.userId);
+            if (wallet != null) {
+              await db.updateWalletBalances(
+                userId: session.userId,
+                offlineBalance: wallet.offlineBalance + existing.amount,
+              );
+            }
           }
         }
-      }
 
-      final refreshedWallet = response.updatedBalances.copyWith(
-        lastSyncedAt: DateTime.now().toUtc().toIso8601String(),
-      );
-      await db.saveWallet(refreshedWallet);
-      _ref.read(walletProvider.notifier).state = refreshedWallet;
-      _ref.read(transactionsProvider.notifier).state = await db.getTransactions();
+        final refreshedWallet = response.updatedBalances.copyWith(
+          lastSyncedAt: DateTime.now().toUtc().toIso8601String(),
+        );
+        await db.saveWallet(refreshedWallet);
+        _ref.read(walletProvider.notifier).state = refreshedWallet;
+        _ref.read(transactionsProvider.notifier).state =
+            await db.getTransactions();
+      });
       return {'synced': synced, 'rejected': rejected};
     } catch (e) {
       if (reportErrors) rethrow;

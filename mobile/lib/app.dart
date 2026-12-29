@@ -9,6 +9,7 @@ import 'providers/auth_provider.dart';
 import 'providers/transactions_provider.dart';
 import 'providers/wallet_provider.dart';
 import 'services/sync_service.dart';
+import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
 
 class OfflineWalletApp extends ConsumerStatefulWidget {
@@ -22,7 +23,6 @@ class _OfflineWalletAppState extends ConsumerState<OfflineWalletApp>
     with WidgetsBindingObserver {
   StreamSubscription<ConnectivityResult>? _connectivitySubscription;
   Timer? _syncTimer;
-  bool _didInitialModeRefresh = false;
 
   @override
   void initState() {
@@ -64,6 +64,18 @@ class _OfflineWalletAppState extends ConsumerState<OfflineWalletApp>
   @override
   Widget build(BuildContext context) {
     final bootstrap = ref.watch(appBootstrapProvider);
+    final hasSession =
+        ref.watch(authSessionProvider.select((session) => session != null));
+
+    // Fires when a session is loaded, on login and on expiry.
+    ref.listen(authSessionProvider.select((session) => session?.token),
+        (_, token) {
+      if (token == null) return;
+      ref.invalidate(walletBootstrapProvider);
+      ref.invalidate(transactionsBootstrapProvider);
+      ref.read(appModeProvider.notifier).refreshMode();
+      ref.read(syncServiceProvider).syncIfOnline();
+    });
 
     return MaterialApp(
       title: 'Offline Wallet',
@@ -134,16 +146,12 @@ class _OfflineWalletAppState extends ConsumerState<OfflineWalletApp>
         error: (error, _) =>
             Scaffold(body: Center(child: Text(error.toString()))),
         data: (_) {
+          if (!hasSession) {
+            return const AuthScreen();
+          }
           ref.watch(walletBootstrapProvider);
           ref.watch(transactionsBootstrapProvider);
           ref.watch(appModeProvider);
-          if (!_didInitialModeRefresh) {
-            _didInitialModeRefresh = true;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              ref.read(appModeProvider.notifier).refreshMode();
-              ref.read(syncServiceProvider).syncIfOnline();
-            });
-          }
           return const HomeScreen();
         },
       ),

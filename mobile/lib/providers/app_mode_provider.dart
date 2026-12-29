@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/wallet.dart';
 import '../services/sync_service.dart';
 import 'auth_provider.dart';
+import 'session_guard.dart';
 import 'transactions_provider.dart';
 import 'wallet_provider.dart';
 
@@ -35,39 +35,43 @@ class AppModeController extends StateNotifier<AppMode> {
       return;
     }
 
-    final session = await ensureServerBackedSession(_ref);
+    final session = _ref.read(authSessionProvider);
     if (session == null || session.token.isEmpty) {
       state = AppMode.offline;
       return;
     }
 
+    final guard = _ref.read(sessionGuardProvider);
+    final epoch = guard.epoch;
+    final api = _ref.read(apiServiceProvider);
+    final db = _ref.read(databaseHelperProvider);
     try {
-      final remoteWallet = await _ref.read(apiServiceProvider).fetchWallet(
-            token: session.token,
-            userId: session.userId,
-          );
-      await _ref.read(databaseHelperProvider).saveWallet(remoteWallet);
-      _ref.read(walletProvider.notifier).state = remoteWallet;
+      final remoteWallet = await guard.authorized(
+        session.token,
+        () => api.fetchWallet(token: session.token, userId: session.userId),
+      );
+      await guard.apply(epoch, () async {
+        await db.saveWallet(remoteWallet);
+        _ref.read(walletProvider.notifier).state = remoteWallet;
+      });
 
-      final remoteTransactions =
-          await _ref.read(apiServiceProvider).fetchTransactions(
-                token: session.token,
-              );
-      for (final transaction in remoteTransactions) {
-        await _ref.read(databaseHelperProvider).upsertOfflineTransaction(
-              transaction,
-            );
-      }
-      _ref.read(transactionsProvider.notifier).state = remoteTransactions;
+      final remoteTransactions = await guard.authorized(
+        session.token,
+        () => api.fetchTransactions(token: session.token),
+      );
+      await guard.apply(epoch, () async {
+        for (final transaction in remoteTransactions) {
+          await db.upsertOfflineTransaction(transaction);
+        }
+        _ref.read(transactionsProvider.notifier).state = remoteTransactions;
+      });
 
       state = AppMode.online;
     } catch (_) {
-      final localSession = _ref.read(authSessionProvider);
-      if (localSession != null && localSession.token.isNotEmpty) {
-        state = AppMode.online;
-      } else {
-        state = AppMode.offline;
-      }
+      final current = _ref.read(authSessionProvider);
+      state = current != null && current.token.isNotEmpty
+          ? AppMode.online
+          : AppMode.offline;
     }
   }
 

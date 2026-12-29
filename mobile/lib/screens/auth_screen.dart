@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:dio/dio.dart';
 
 import '../providers/auth_controller_provider.dart';
+import '../providers/auth_provider.dart';
 
 class AuthScreen extends ConsumerStatefulWidget {
   const AuthScreen({super.key});
@@ -41,17 +41,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
   Widget build(BuildContext context) {
     ref.listen<AsyncValue<void>>(authControllerProvider, (previous, next) {
       if (next.hasError && mounted) {
-        final error = next.error;
-        String message = error.toString();
-        if (error is DioException) {
-          final response = error.response?.data;
-          if (response is Map && response['message'] != null) {
-            message = response['message'].toString();
-          } else if (error.response?.statusCode == 400) {
-            message =
-                'Invalid input or credentials. Password must be at least 6 characters.';
-          }
-        }
+        final message = authErrorMessage(next.error!);
 
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(message)),
@@ -206,6 +196,78 @@ class _AuthForm extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
+      ),
+    );
+  }
+}
+
+/// Shown from the "session expired" banner. The phone number is fixed, so only
+/// the account already on this phone can log in.
+class LoginAgainScreen extends ConsumerStatefulWidget {
+  const LoginAgainScreen({super.key});
+
+  @override
+  ConsumerState<LoginAgainScreen> createState() => _LoginAgainScreenState();
+}
+
+class _LoginAgainScreenState extends ConsumerState<LoginAgainScreen> {
+  final _password = TextEditingController();
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _login(String phone) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (_password.text.length < 6) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Enter your password (min 6 chars).')),
+      );
+      return;
+    }
+
+    await ref
+        .read(authControllerProvider.notifier)
+        .login(phone: phone, password: _password.text);
+    if (!mounted) return;
+
+    final error = ref.read(authControllerProvider).error;
+    if (error != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(authErrorMessage(error))),
+      );
+    } else if (ref.read(authSessionProvider)?.token.isNotEmpty ?? false) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final phone = ref.watch(authSessionProvider)?.phone ?? '';
+    final isLoading = ref.watch(authControllerProvider).isLoading;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Log in again')),
+      body: Padding(
+        padding: const EdgeInsets.all(24),
+        child: _AuthForm(
+          children: [
+            Text('Account: $phone'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _password,
+              decoration: const InputDecoration(labelText: 'Password'),
+              obscureText: true,
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: isLoading ? null : () => _login(phone),
+              child: Text(isLoading ? 'Please wait...' : 'Log in'),
+            ),
+          ],
+        ),
       ),
     );
   }

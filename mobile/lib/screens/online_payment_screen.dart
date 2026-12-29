@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/app_mode_provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/session_guard.dart';
 import '../providers/transactions_provider.dart';
 import '../providers/wallet_provider.dart';
 import '../utils/money.dart';
@@ -50,10 +51,13 @@ class _OnlinePaymentScreenState extends ConsumerState<OnlinePaymentScreen> {
     });
 
     try {
-      await ref.read(apiServiceProvider).createTransfer(
-            token: session.token,
-            receiverUserId: receiverUserId,
-            amount: amountPaise,
+      await ref.read(sessionGuardProvider).authorized(
+            session.token,
+            () => ref.read(apiServiceProvider).createTransfer(
+                  token: session.token,
+                  receiverUserId: receiverUserId,
+                  amount: amountPaise,
+                ),
           );
 
       ref.invalidate(walletBootstrapProvider);
@@ -72,7 +76,11 @@ class _OnlinePaymentScreenState extends ConsumerState<OnlinePaymentScreen> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Online payment failed: $error')),
+        SnackBar(
+          content: Text(isUnauthorized(error)
+              ? 'Session expired. Log in again to pay online.'
+              : 'Online payment failed: $error'),
+        ),
       );
     } finally {
       if (mounted) {

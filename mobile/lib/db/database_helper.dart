@@ -21,7 +21,8 @@ class DatabaseHelper {
     final path = join(dbPath, 'offline_wallet.db');
     _database = await openDatabase(
       path,
-      version: 2,
+      // 3 clears the data left by demo accounts.
+      version: 3,
       onCreate: (db, _) async {
         await _createSchema(db);
       },
@@ -102,11 +103,6 @@ class DatabaseHelper {
     return AuthSession.fromDbMap(rows.first);
   }
 
-  Future<void> clearSession() async {
-    final db = await database;
-    await db.delete('auth_session', where: 'id = ?', whereArgs: [1]);
-  }
-
   Future<void> saveWallet(Wallet wallet) async {
     final db = await database;
     await db.insert(
@@ -132,13 +128,12 @@ class DatabaseHelper {
     int? offlineBalance,
     String? lastSyncedAt,
   }) async {
-    final db = await database;
     final existing = await getWallet(userId);
     final wallet = (existing ??
             Wallet(
               userId: userId,
-              onlineBalance: 500000,
-              offlineBalance: 500000,
+              onlineBalance: 0,
+              offlineBalance: 0,
               lastSyncedAt: null,
             ))
         .copyWith(
@@ -147,11 +142,6 @@ class DatabaseHelper {
       lastSyncedAt: lastSyncedAt,
     );
     await saveWallet(wallet);
-  }
-
-  Future<void> clearWallet() async {
-    final db = await database;
-    await db.delete('wallet');
   }
 
   Future<void> upsertOfflineTransaction(WalletTransaction transaction) async {
@@ -216,8 +206,14 @@ class DatabaseHelper {
     );
   }
 
-  Future<void> clearTransactions() async {
+  /// Removes the session, wallet and history together. The signing key is in
+  /// secure storage and is kept.
+  Future<void> clearAccountData() async {
     final db = await database;
-    await db.delete('offline_transactions');
+    await db.transaction((txn) async {
+      await txn.delete('auth_session');
+      await txn.delete('wallet');
+      await txn.delete('offline_transactions');
+    });
   }
 }

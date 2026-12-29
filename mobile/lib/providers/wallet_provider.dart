@@ -2,22 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/wallet.dart';
 import 'auth_provider.dart';
+import 'session_guard.dart';
 
-const _initialWalletBalancePaise = 500000;
+/// Shown until the first load: balances only ever come from the server or the
+/// local database.
+const emptyWallet = Wallet(userId: '', onlineBalance: 0, offlineBalance: 0);
 
-bool _needsInitialWalletBackfill(Wallet wallet) {
-  return wallet.onlineBalance == 0 &&
-      wallet.offlineBalance == 0 &&
-      wallet.lastSyncedAt == null;
-}
-
-final walletProvider = StateProvider<Wallet>((ref) {
-  return const Wallet(
-    userId: '',
-    onlineBalance: _initialWalletBalancePaise,
-    offlineBalance: _initialWalletBalancePaise,
-  );
-});
+final walletProvider = StateProvider<Wallet>((ref) => emptyWallet);
 
 final walletBootstrapProvider = FutureProvider<Wallet>((ref) async {
   final db = ref.read(databaseHelperProvider);
@@ -26,27 +17,32 @@ final walletBootstrapProvider = FutureProvider<Wallet>((ref) async {
     return ref.read(walletProvider);
   }
 
+  final guard = ref.read(sessionGuardProvider);
+  final epoch = guard.epoch;
+
   final cachedWallet = await db.getWallet(session.userId);
   if (cachedWallet != null) {
-    final walletToUse = _needsInitialWalletBackfill(cachedWallet)
-        ? cachedWallet.copyWith(
-            onlineBalance: _initialWalletBalancePaise,
-            offlineBalance: _initialWalletBalancePaise,
-          )
-        : cachedWallet;
-    if (_needsInitialWalletBackfill(cachedWallet)) {
-      await db.saveWallet(walletToUse);
-    }
-    ref.read(walletProvider.notifier).state = walletToUse;
+    await guard.apply(epoch, () async {
+      ref.read(walletProvider.notifier).state = cachedWallet;
+    });
+  }
+
+  if (session.token.isEmpty) {
+    return ref.read(walletProvider);
   }
 
   try {
-    final remoteWallet = await ref.read(apiServiceProvider).fetchWallet(
-          token: session.token,
-          userId: session.userId,
-        );
-    await db.saveWallet(remoteWallet);
-    ref.read(walletProvider.notifier).state = remoteWallet;
+    final remoteWallet = await guard.authorized(
+      session.token,
+      () => ref.read(apiServiceProvider).fetchWallet(
+            token: session.token,
+            userId: session.userId,
+          ),
+    );
+    await guard.apply(epoch, () async {
+      await db.saveWallet(remoteWallet);
+      ref.read(walletProvider.notifier).state = remoteWallet;
+    });
   } catch (_) {
     // Keep cached wallet when backend fetch fails.
   }

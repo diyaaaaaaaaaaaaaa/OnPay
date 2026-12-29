@@ -143,23 +143,6 @@ class ApiService {
     }
   }
 
-  Future<AuthSession> createDemoSession({
-    required String deviceId,
-    required String name,
-    required String publicKey,
-  }) async {
-    final response = await _dio.post<Map<String, dynamic>>(
-      '/auth/demo-session',
-      data: {
-        'deviceId': deviceId,
-        'name': name,
-        'publicKey': publicKey,
-      },
-    );
-
-    return AuthSession.fromApiMap(response.data ?? const {});
-  }
-
   Future<AuthSession> register({
     required String name,
     required String phone,

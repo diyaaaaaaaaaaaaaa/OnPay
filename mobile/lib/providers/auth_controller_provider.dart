@@ -1,8 +1,10 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/auth_session.dart';
-import '../models/wallet.dart';
+import '../services/sync_service.dart';
 import 'auth_provider.dart';
+import 'session_guard.dart';
 import 'transactions_provider.dart';
 import 'wallet_provider.dart';
 
@@ -10,6 +12,45 @@ final authControllerProvider =
     StateNotifierProvider<AuthController, AsyncValue<void>>((ref) {
   return AuthController(ref);
 });
+
+/// An error whose message can be shown to the user as it is.
+class AuthException implements Exception {
+  const AuthException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Server messages that are written for users. Others may be internal errors.
+const _userMessages = [
+  'Invalid phone or password',
+  'An account with this phone already exists',
+  'Password cannot start with',
+];
+
+String authErrorMessage(Object error) {
+  if (error is AuthException) {
+    return error.message;
+  }
+  if (error is DioException) {
+    final response = error.response;
+    if (response == null) {
+      return "Can't reach the server. Check your connection and try again.";
+    }
+    final data = response.data;
+    final message = data is Map ? data['message']?.toString() ?? '' : '';
+    if (message.startsWith('An account with this phone')) {
+      return '$message. Log in instead.';
+    }
+    if (_userMessages.any(message.startsWith)) {
+      return message;
+    }
+    return 'The server could not complete the request. Try again.';
+  }
+  return 'Something went wrong. Try again.';
+}
 
 class AuthController extends StateNotifier<AsyncValue<void>> {
   AuthController(this._ref) : super(const AsyncData(null));
@@ -20,84 +61,102 @@ class AuthController extends StateNotifier<AsyncValue<void>> {
     required String name,
     required String phone,
     required String password,
-  }) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
-      final db = _ref.read(databaseHelperProvider);
-      final session = await _ref.read(apiServiceProvider).register(
+  }) {
+    return _signIn(
+      () => _ref.read(apiServiceProvider).register(
             name: name,
             phone: phone,
             password: password,
-          );
-      final keyPair = await _ref.read(keyManagerProvider).ensureKeyPair();
-      await _ref.read(apiServiceProvider).registerKey(
-            token: session.token,
-            publicKey: keyPair.publicKey,
-          );
-      final hydratedSession = AuthSession(
-        userId: session.userId,
-        name: session.name,
-        phone: session.phone,
-        publicKey: keyPair.publicKey,
-        token: session.token,
-      );
-
-      await db.saveSession(hydratedSession);
-      _ref.read(authSessionProvider.notifier).state = hydratedSession;
-
-      _ref.invalidate(walletBootstrapProvider);
-      _ref.invalidate(transactionsBootstrapProvider);
-    });
+          ),
+      registered: true,
+    );
   }
 
   Future<void> login({
     required String phone,
     required String password,
-  }) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
-      final db = _ref.read(databaseHelperProvider);
-      final session = await _ref.read(apiServiceProvider).login(
+  }) {
+    return _signIn(
+      () => _ref.read(apiServiceProvider).login(
             phone: phone,
             password: password,
-          );
-      final keyPair = await _ref.read(keyManagerProvider).ensureKeyPair();
-      await _ref.read(apiServiceProvider).registerKey(
-            token: session.token,
-            publicKey: keyPair.publicKey,
-          );
-      final hydratedSession = AuthSession(
-        userId: session.userId,
-        name: session.name,
-        phone: session.phone,
-        publicKey: keyPair.publicKey,
-        token: session.token,
-      );
+          ),
+    );
+  }
 
-      await db.saveSession(hydratedSession);
-      _ref.read(authSessionProvider.notifier).state = hydratedSession;
+  /// The session is saved only after the server has this phone's public key, so
+  /// a failure or a killed app leaves the user able to simply log in again.
+  Future<void> _signIn(
+    Future<AuthSession> Function() authenticate, {
+    bool registered = false,
+  }) async {
+    if (state.isLoading) {
+      return;
+    }
+    state = const AsyncLoading();
+    final guard = _ref.read(sessionGuardProvider);
+    final epoch = guard.epoch;
+    state = await AsyncValue.guard(() async {
+      final session = await authenticate();
 
-      _ref.invalidate(walletBootstrapProvider);
-      _ref.invalidate(transactionsBootstrapProvider);
+      // While a session is on the phone, only its own account may log in.
+      final current = _ref.read(authSessionProvider);
+      if (current != null && current.userId != session.userId) {
+        throw const AuthException(
+            'This is a different account. Log out first.');
+      }
+
+      final String publicKey;
+      try {
+        publicKey =
+            (await _ref.read(keyManagerProvider).ensureKeyPair()).publicKey;
+        await _ref.read(apiServiceProvider).registerKey(
+              token: session.token,
+              publicKey: publicKey,
+            );
+      } catch (_) {
+        throw AuthException(registered
+            ? 'Account created, but this phone could not be set up. Log in to finish.'
+            : 'This phone could not be set up. Please log in again.');
+      }
+
+      final hydratedSession = session.copyWith(publicKey: publicKey);
+      await guard.apply(epoch, () async {
+        await _ref.read(databaseHelperProvider).saveSession(hydratedSession);
+        _ref.read(authSessionProvider.notifier).state = hydratedSession;
+      });
     });
   }
 
-  Future<void> logout() async {
+  /// Returns null when logged out, or the reason logout was refused.
+  Future<String?> logout() async {
     final db = _ref.read(databaseHelperProvider);
-    await db.clearSession();
-    await db.clearWallet();
-    await db.clearTransactions();
+    if ((await db.getPendingTransactions()).isNotEmpty) {
+      await _ref.read(syncServiceProvider).syncIfOnline();
+    }
 
-    _ref.read(authSessionProvider.notifier).state = null;
-    _ref.read(walletProvider.notifier).state = const Wallet(
-      userId: '',
-      onlineBalance: 500000,
-      offlineBalance: 500000,
-    );
-    _ref.read(transactionsProvider.notifier).state = const [];
+    final guard = _ref.read(sessionGuardProvider);
+    return guard.exclusive(() async {
+      final pending = (await db.getPendingTransactions()).length;
+      if (pending > 0) {
+        final expired = _ref.read(authSessionProvider)?.token.isEmpty ?? false;
+        final what = pending == 1 ? '1 payment has' : '$pending payments have';
+        final next = expired
+            ? 'Log in again to sync, then log out.'
+            : 'Connect to the server and try again.';
+        return '$what not synced yet, and logging out would lose '
+            '${pending == 1 ? 'it' : 'them'}. $next';
+      }
 
-    _ref.invalidate(walletBootstrapProvider);
-    _ref.invalidate(transactionsBootstrapProvider);
-    state = const AsyncData(null);
+      guard.end();
+      await db.clearAccountData();
+      _ref.read(authSessionProvider.notifier).state = null;
+      _ref.read(walletProvider.notifier).state = emptyWallet;
+      _ref.read(transactionsProvider.notifier).state = const [];
+      _ref.invalidate(walletBootstrapProvider);
+      _ref.invalidate(transactionsBootstrapProvider);
+      state = const AsyncData(null);
+      return null;
+    });
   }
 }

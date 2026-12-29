@@ -13,6 +13,16 @@ class AuthSession {
   final String publicKey;
   final String token;
 
+  AuthSession copyWith({String? publicKey, String? token}) {
+    return AuthSession(
+      userId: userId,
+      name: name,
+      phone: phone,
+      publicKey: publicKey ?? this.publicKey,
+      token: token ?? this.token,
+    );
+  }
+
   factory AuthSession.fromApiMap(Map<String, dynamic> map) {
     final user = (map['user'] as Map<String, dynamic>? ?? const {});
     return AuthSession(
