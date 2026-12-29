@@ -10,7 +10,8 @@ The developer is on Windows with PowerShell. Keep this file updated as bugs get 
 - Amounts are whole paise. New wallets start with 500000 online and 500000 offline.
 - Settling takes money from the sender's `offline_balance` and adds it to the receiver's `online_balance`.
 - The backend needs Node 22.12+ because `@noble/ed25519` is ESM-only.
-- `mobile/lib/screens/auth_screen.dart` and `providers/auth_controller_provider.dart` contain a login UI that nothing opens. The app silently uses `/auth/demo-session` instead.
+- Login: `screens/auth_screen.dart` and `providers/auth_controller_provider.dart`. A session with an empty token means "expired".
+- Every server reply that writes account data goes through `providers/session_guard.dart` (`authorized` for the request, `apply` for the write), so late replies are dropped after logout.
 
 ## Setup
 
@@ -38,7 +39,7 @@ The developer is on Windows with PowerShell. Keep this file updated as bugs get 
 Bugs 1-5 were reproduced against a running server. Bugs 6-10 were found by reading the code.
 
 1. [x] Offline sync always fails with "hashes.sha512Sync not set". `transaction.repository.ts` uses noble's sync `verify`; use `verifyAsync`. It throws on keys or signatures of the wrong length, so treat that as an invalid signature.
-2. [ ] (server done) Account takeover: `/auth/demo-session` returns a token without a password, including for registered users whose phone starts with 9. Remove it. (App side: Phase 2, still calls it.) Leftover demo accounts had passwords derivable from the phone number, so the server rejects any password starting with `demo_`. Their rows are still in the database.
+2. [x] Account takeover: `/auth/demo-session` returns a token without a password, including for registered users whose phone starts with 9. Remove it. (Removed from server and app.) Leftover demo accounts had passwords derivable from the phone number, so the server rejects any password starting with `demo_`. Their rows are still in the database.
 3. [x] The sender can cheat the receiver:
    - a. Syncing the same transaction id with a bad signature first stores a REJECTED row that blocks the real payment. Store nothing until the signature is verified.
    - b. Reusing the id for a different recipient makes the receiver see CONFIRMED with no money. Identify offline payments by id + a SHA-256 of the signed string (new column, primary key on both).
@@ -49,8 +50,8 @@ Bugs 1-5 were reproduced against a running server. Bugs 6-10 were found by readi
 5. [x] `redeem-offline-token` trusts the amount sent by the client: a 1000-paise token was redeemed for 300000. Use the amount in the database and reject mismatches. Mint and redeem amounts must be whole numbers.
 6. [ ] The app replaces local balances and history with the server's every 30 seconds (`app_mode_provider`, `wallet_provider`, `transactions_provider`, `sync_service`). This restores money already spent offline, hides pending payments, and undoes "Convert to Offline", which only changes local state and never calls `/wallet/mint-offline-tokens`.
 7. [x] Online transfers return an empty timestamp, which probably crashes the History screen (`DateTime.parse('')`). Fall back to `created_at` on the server.
-8. [ ] `AndroidManifest.xml` in `main` lacks the INTERNET permission; only debug and profile have it.
-9. [ ] The app invents a Rs. 5000 + 5000 balance whenever both balances are 0. Remove those defaults and backfills.
+8. [x] `AndroidManifest.xml` in `main` lacks the INTERNET permission; only debug and profile have it.
+9. [x] The app invents a Rs. 5000 + 5000 balance whenever both balances are 0. Remove those defaults and backfills.
 10. [ ] Received offline payments are added to the receiver's local offline balance, but the server credits their online balance. The receiver could spend money that hasn't settled. Show it as pending and not spendable.
 
 Also:
@@ -63,7 +64,8 @@ Also:
 
 - `cd backend; npm test` uses real PostgreSQL, in the DATABASE_URL database name plus `_test`. `npm run lint` also type-checks the tests.
 - In `mobile/`: `flutter analyze`, `flutter test`, `flutter build apk --debug`.
-- Baseline before Phase 2: analyze 5 issues (2 warnings, 3 infos), 2 tests passing.
+- Baseline before Phase 2: analyze 5 issues (2 warnings, 3 infos), 2 tests passing. After: 3 infos, 15 tests passing.
+- Flutter tests use the fakes in `mobile/test/fakes.dart`. The SQLite upgrade and secure storage are not covered by them.
 
 ## Noticed, not fixed
 
@@ -78,10 +80,11 @@ Also:
 ## Phases
 
 - **Phase 1 (done, on branch `fix/phase-1-backend`):** setup check and backend (bugs 1-5, 7).
-- **Phase 2:** app login (rest of 2, 8, 9):
+- **Phase 2 (code done, phone check pending):** app login (rest of 2, 8, 9):
   - Open `auth_screen` when there is no session, and add a logout button.
   - Refuse logout while payments are unsynced, because it would lose them.
   - Tokens last one day. When one expires, keep offline payments working and ask the user to log in again before syncing. Only the same account may log back in until logout.
   - Bump the local database version to clear old demo data.
   - Ignore server responses that arrive after logout.
 - **Phase 3:** app balances (6, 10).
+  - Open decision: offline tokens and QR payments share `offline_balance`. Suggested: remove the token redeem / spent / list endpoints and keep only "move online to offline".
