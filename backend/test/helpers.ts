@@ -108,14 +108,14 @@ export const startTestApp = async () => {
   await new Promise((resolve) => server.once('listening', resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 
-  const api = async (method: string, route: string, options: { token?: string; body?: unknown } = {}) => {
+  const api = async (method: string, route: string, options: { token?: string; body?: unknown; raw?: string } = {}) => {
     const response = await fetch(`${baseUrl}${route}`, {
       method,
       headers: {
         'Content-Type': 'application/json',
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
       },
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.raw ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
       signal: AbortSignal.timeout(20_000),
     });
     const text = await response.text();

@@ -59,4 +59,21 @@ All paths start with `/api`. All except `/health`, `/auth/register` and `/auth/l
 
 `POST /transactions` takes `{ "receiverUserId", "amount", "requestId" }`. `requestId` is a UUID made once per payment (optional for now). Repeating a request with the same ID returns the original payment and moves no money; the same ID with another receiver or amount gets `409`. A refused payment does not use up its ID.
 
+## Errors
+
+Errors are `{ "message", "code" }`. Decide what to do from `code`.
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `INVALID_REQUEST` | The request was not valid (also 413 when too large) |
+| 400 | `INVALID_LOGIN` | Wrong phone or password |
+| 400 | `INSUFFICIENT_BALANCE` | Not enough online balance |
+| 400 | `SELF_PAYMENT` | Sender and receiver are the same |
+| 401 | `UNAUTHORIZED` | Missing or expired token |
+| 404 | `RECEIVER_NOT_FOUND` | No such receiver |
+| 404 | `NOT_FOUND` | No such route, user or wallet |
+| 409 | `REQUEST_ID_CONFLICT` | Request ID already used for another payment |
+| 409 | `PHONE_TAKEN` | Phone already registered |
+| 500 | `SERVER_ERROR` | Unexpected error; details are only in the server log |
+
 Sample requests: [rest-client/stage1.http](rest-client/stage1.http), for the VS Code REST Client extension.

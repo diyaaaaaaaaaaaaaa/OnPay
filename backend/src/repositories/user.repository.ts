@@ -1,4 +1,5 @@
 import { pool } from '../db/pool';
+import { AppError } from '../utils/app-error';
 
 export type CreateUserInput = {
   name: string;
@@ -85,7 +86,7 @@ export class UserRepository {
     );
 
     if (result.rowCount === 0) {
-      throw new Error('User not found');
+      throw new AppError(404, 'NOT_FOUND', 'User not found');
     }
 
     return mapPublicUserRow(result.rows[0]);
@@ -121,6 +122,10 @@ export class UserRepository {
       return user;
     } catch (error) {
       await client.query('ROLLBACK');
+      // Two registrations at once: both passed the check, and the second one lands here.
+      if ((error as { constraint?: string }).constraint === 'users_phone_key') {
+        throw new AppError(409, 'PHONE_TAKEN', 'An account with this phone already exists');
+      }
       throw error;
     } finally {
       client.release();

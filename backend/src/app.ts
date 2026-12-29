@@ -2,7 +2,7 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import routes from './routes';
-import { ConflictError } from './utils/conflict-error';
+import { handleError, notFound } from './middleware/error.middleware';
 
 export const createApp = () => {
   const app = express();
@@ -13,17 +13,8 @@ export const createApp = () => {
 
   app.use('/api', routes);
 
-  app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    if (error instanceof Error) {
-      return res.status(error instanceof ConflictError ? 409 : 400).json({
-        message: error.message,
-      });
-    }
-
-    return res.status(500).json({
-      message: 'Unexpected server error',
-    });
-  });
+  app.use(notFound);
+  app.use(handleError);
 
   return app;
 };

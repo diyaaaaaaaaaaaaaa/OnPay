@@ -14,7 +14,7 @@ The developer is on Windows with PowerShell. Keep this file updated as bugs get 
 - All loading and changing of server balances goes through the one queue in `services/sync_service.dart`: sync pending, then history, then wallet.
 - Local payments are keyed by id, sender, receiver, amount and time (database version 4).
 - `POST /api/transactions` accepts an optional `requestId` (UUID), unique per sender (migration 004). A repeat returns the original; other details get 409; a refused payment does not use the ID. The app does not send it yet.
-- The server answers 400 for its own errors too, so a client must not read every 400 as "refused".
+- Errors are `{ message, code }` (`backend/src/utils/app-error.ts`, table in backend/README.md). Unexpected ones are 500 `SERVER_ERROR`. The app still matches some messages word for word and reads 401 as "session expired", so wrong password stays 400.
 - The backend needs Node 22.12+ because `@noble/ed25519` is ESM-only.
 - Login: `screens/auth_screen.dart` and `providers/auth_controller_provider.dart`. A session with an empty token means "expired".
 - Every server reply that writes account data goes through `providers/session_guard.dart` (`authorized` for the request, `apply` for the write), so late replies are dropped after logout.
@@ -81,7 +81,6 @@ Also:
 - The server returns device timestamps as `...00.000Z`; the app signs `...00Z`. Don't rebuild the signed string from server history.
 - Payments dated in the future never expire.
 - `POST /transactions` answers in camelCase (other endpoints use snake_case) and accepts your own id in upper case as receiver.
-- The error handler returns raw error messages, including database errors.
 - `npm audit` reports 2: `zod` (high, the fix is a major upgrade) and `qs` (moderate, pinned by express 4).
 
 ## Phases

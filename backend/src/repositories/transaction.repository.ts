@@ -2,7 +2,8 @@ import { createHash } from 'crypto';
 import { PoolClient } from 'pg';
 import { pool } from '../db/pool';
 import { SyncResult } from '../models/types';
-import { ConflictError } from '../utils/conflict-error';
+import { AppError } from '../utils/app-error';
+import { logError } from '../utils/log-error';
 
 export type OfflineSyncTransactionInput = {
   transactionId: string;
@@ -133,7 +134,11 @@ export class TransactionRepository {
             String(row.to_user_id) !== params.receiverUserId.toLowerCase() ||
             Number(row.amount) !== params.amount
           ) {
-            throw new ConflictError('This request ID was already used for a different payment');
+            throw new AppError(
+              409,
+              'REQUEST_ID_CONFLICT',
+              'This request ID was already used for a different payment',
+            );
           }
           await client.query('COMMIT');
           return mapTransactionRow(row, params.senderUserId);
@@ -142,10 +147,10 @@ export class TransactionRepository {
 
       const senderWallet = await this.getWalletForUpdate(client, params.senderUserId);
       if (!senderWallet) {
-        throw new Error('Sender wallet not found');
+        throw new AppError(404, 'NOT_FOUND', 'Sender wallet not found');
       }
       if (senderWallet.onlineBalance < params.amount) {
-        throw new Error('Insufficient online balance');
+        throw new AppError(400, 'INSUFFICIENT_BALANCE', 'Insufficient online balance');
       }
 
       await client.query(
@@ -199,7 +204,7 @@ export class TransactionRepository {
         results.push(await this.settleOfflinePayment(params.currentUserId, transaction));
       } catch (error) {
         // Left out of the results, so the phone keeps it pending and retries.
-        console.error(`Could not settle transaction ${transaction.transactionId}`, error);
+        logError(`Could not settle transaction ${transaction.transactionId}`, error);
       }
     }
 

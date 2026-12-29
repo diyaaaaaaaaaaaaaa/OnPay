@@ -18,6 +18,7 @@ export const requireAuth = (
   if (!authorization?.startsWith('Bearer ')) {
     return res.status(401).json({
       message: 'Missing or invalid authorization header',
+      code: 'UNAUTHORIZED',
     });
   }
 
@@ -34,6 +35,7 @@ export const requireAuth = (
   } catch (_error) {
     return res.status(401).json({
       message: 'Invalid or expired token',
+      code: 'UNAUTHORIZED',
     });
   }
 };

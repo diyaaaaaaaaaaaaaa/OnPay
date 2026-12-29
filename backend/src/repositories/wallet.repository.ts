@@ -1,5 +1,6 @@
 import { pool } from '../db/pool';
 import { WalletBalances } from '../models/types';
+import { AppError } from '../utils/app-error';
 
 const mapWalletRow = (row: Record<string, unknown>): WalletBalances => ({
   userId: String(row.user_id),
@@ -40,7 +41,7 @@ export class WalletRepository {
     );
 
     if (result.rowCount === 0) {
-      throw new Error('Insufficient online balance');
+      throw new AppError(400, 'INSUFFICIENT_BALANCE', 'Insufficient online balance');
     }
 
     return mapWalletRow(result.rows[0]);

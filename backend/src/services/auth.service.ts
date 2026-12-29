@@ -1,6 +1,7 @@
 import { UserRepository } from '../repositories/user.repository';
 import { hashPassword, verifyPassword } from '../utils/password';
 import { signAuthToken } from '../utils/jwt';
+import { AppError } from '../utils/app-error';
 
 export type RegisterPayload = {
   name: string;
@@ -22,12 +23,12 @@ export class AuthService {
 
   async register(payload: RegisterPayload) {
     if (payload.password.startsWith(DEMO_PASSWORD_PREFIX)) {
-      throw new Error(`Password cannot start with "${DEMO_PASSWORD_PREFIX}"`);
+      throw new AppError(400, 'INVALID_REQUEST', `Password cannot start with "${DEMO_PASSWORD_PREFIX}"`);
     }
 
     const existingUser = await this.userRepository.findByPhone(payload.phone);
     if (existingUser) {
-      throw new Error('An account with this phone already exists');
+      throw new AppError(409, 'PHONE_TAKEN', 'An account with this phone already exists');
     }
 
     const user = await this.userRepository.createWithWallet({
@@ -53,7 +54,8 @@ export class AuthService {
       payload.password.startsWith(DEMO_PASSWORD_PREFIX) ||
       !verifyPassword(payload.password, user.passwordHash)
     ) {
-      throw new Error('Invalid phone or password');
+      // 400, not 401: 401 tells the app that its session expired.
+      throw new AppError(400, 'INVALID_LOGIN', 'Invalid phone or password');
     }
 
     return {
