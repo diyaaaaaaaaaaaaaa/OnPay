@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/auth_session.dart';
 import '../services/sync_service.dart';
+import '../utils/errors.dart';
 import 'auth_provider.dart';
 import 'session_guard.dart';
 import 'transactions_provider.dart';
@@ -37,7 +38,7 @@ String authErrorMessage(Object error) {
   if (error is DioException) {
     final response = error.response;
     if (response == null) {
-      return "Can't reach the server. Check your connection and try again.";
+      return cantReachServer;
     }
     final data = response.data;
     final message = data is Map ? data['message']?.toString() ?? '' : '';

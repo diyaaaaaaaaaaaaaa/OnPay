@@ -6,6 +6,7 @@ import '../providers/auth_provider.dart';
 import '../providers/session_guard.dart';
 import '../providers/wallet_provider.dart';
 import '../services/sync_service.dart';
+import '../utils/errors.dart';
 import '../utils/money.dart';
 
 class OnlinePaymentScreen extends ConsumerStatefulWidget {
@@ -76,7 +77,7 @@ class _OnlinePaymentScreenState extends ConsumerState<OnlinePaymentScreen> {
         SnackBar(
           content: Text(isUnauthorized(error)
               ? 'Session expired. Log in again to pay online.'
-              : 'Online payment failed: $error'),
+              : onlinePaymentErrorMessage(error)),
         ),
       );
     } finally {

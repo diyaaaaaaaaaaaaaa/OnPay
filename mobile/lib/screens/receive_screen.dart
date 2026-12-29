@@ -11,6 +11,7 @@ import '../models/transaction.dart';
 import '../providers/auth_provider.dart';
 import '../services/payment_service.dart';
 import '../services/sync_service.dart';
+import '../utils/errors.dart';
 import '../utils/money.dart';
 import '../utils/time.dart';
 
@@ -112,9 +113,9 @@ class _ReceiveScreenState extends ConsumerState<ReceiveScreen> {
     }
 
     try {
-      final parsed = jsonDecode(payload) as Map<String, dynamic>;
+      final parsed = decodeQr(payload);
       if ((parsed['qr_type'] ?? '').toString() != 'PAYMENT_CONFIRMATION') {
-        throw const FormatException('QR is not a payment confirmation.');
+        throw const UserError('QR is not a payment confirmation.');
       }
 
       final transaction = WalletTransaction(
@@ -133,21 +134,21 @@ class _ReceiveScreenState extends ConsumerState<ReceiveScreen> {
 
       if (transaction.amount <= 0 ||
           transaction.fromUserId == session.userId) {
-        throw const FormatException('Payment details are not valid.');
+        throw const UserError('Payment details are not valid.');
       }
       if (transaction.toUserId != session.userId) {
-        throw const FormatException('This payment was meant for another user.');
+        throw const UserError('This payment was meant for another user.');
       }
       if (_paymentRequest!.amount > 0 &&
           transaction.amount != _paymentRequest!.amount) {
-        throw const FormatException(
+        throw const UserError(
             'Amount does not match the requested amount.');
       }
 
       final age =
           DateTime.now().toUtc().difference(transaction.timestampUtc).abs();
       if (age > const Duration(minutes: 2)) {
-        throw const FormatException('Confirmation QR is too old.');
+        throw const UserError('Confirmation QR is too old.');
       }
 
       final isValid = await ref.read(signerProvider).verify(
@@ -157,13 +158,13 @@ class _ReceiveScreenState extends ConsumerState<ReceiveScreen> {
       );
 
       if (!isValid) {
-        throw const FormatException('Signature verification failed.');
+        throw const UserError('Signature verification failed.');
       }
 
       if (!await ref
           .read(paymentServiceProvider)
           .receiveOffline(transaction)) {
-        throw const FormatException(
+        throw const UserError(
             'This transaction has already been scanned.');
       }
       if (!mounted) return;
@@ -175,7 +176,8 @@ class _ReceiveScreenState extends ConsumerState<ReceiveScreen> {
 
       await ref.read(syncServiceProvider).syncIfOnline();
     } catch (error) {
-      _showError(error.toString().replaceFirst('FormatException: ', ''));
+      _showError(userMessage(error,
+          fallback: 'Could not accept this payment. Scan it again.'));
     }
   }
 

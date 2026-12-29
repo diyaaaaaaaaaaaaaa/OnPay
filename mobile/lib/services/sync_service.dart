@@ -66,7 +66,11 @@ class SyncService {
     final epoch = guard.epoch;
 
     if (!await _ref.read(connectivityServiceProvider).isOnline()) {
-      return null;
+      // Only a manual sync reports this; see syncIfOnline.
+      throw DioException(
+        requestOptions: RequestOptions(path: '/sync'),
+        type: DioExceptionType.connectionError,
+      );
     }
 
     final db = _ref.read(databaseHelperProvider);

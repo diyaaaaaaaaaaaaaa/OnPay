@@ -5,6 +5,7 @@ import '../providers/app_mode_provider.dart';
 import '../providers/auth_controller_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/session_guard.dart';
+import '../utils/errors.dart';
 import 'auth_screen.dart';
 import 'balance_screen.dart';
 import 'history_screen.dart';
@@ -277,7 +278,7 @@ class HomeScreen extends ConsumerWidget {
         SnackBar(
           content: Text(isUnauthorized(error)
               ? 'Session expired, log in to sync'
-              : 'Sync failed: $error'),
+              : syncErrorMessage(error)),
         ),
       );
     }

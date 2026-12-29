@@ -135,8 +135,11 @@ class _OfflineWalletAppState extends ConsumerState<OfflineWalletApp>
       home: bootstrap.when(
         loading: () =>
             const Scaffold(body: Center(child: CircularProgressIndicator())),
-        error: (error, _) =>
-            Scaffold(body: Center(child: Text(error.toString()))),
+        error: (_, __) => const Scaffold(
+          body: Center(
+            child: Text("OnPay couldn't start. Close the app and open it again."),
+          ),
+        ),
         data: (_) {
           if (!hasSession) {
             return const AuthScreen();

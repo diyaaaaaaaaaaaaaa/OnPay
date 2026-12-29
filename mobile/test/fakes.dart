@@ -223,6 +223,18 @@ class FakeApi implements ApiService {
     });
   }
 
+  /// Thrown by online payments.
+  Object? transferError;
+
+  @override
+  Future<WalletTransaction> createTransfer({
+    required String token,
+    required String receiverUserId,
+    required int amount,
+  }) async {
+    throw transferError!;
+  }
+
   @override
   Future<bool> isBackendReachable() async => true;
 
@@ -328,16 +340,24 @@ class FakeKeys implements KeyManager {
 }
 
 class FakeConnectivity implements ConnectivityService {
+  bool online = true;
+
   @override
-  Future<bool> isOnline() async => true;
+  Future<bool> isOnline() async => online;
 
   @override
   Stream<ConnectivityResult> get onConnectivityChanged => const Stream.empty();
 }
 
-List<Override> fakeOverrides(FakeDatabase db, FakeApi api) => [
+List<Override> fakeOverrides(
+  FakeDatabase db,
+  FakeApi api, [
+  FakeConnectivity? connectivity,
+]) =>
+    [
       databaseHelperProvider.overrideWithValue(db),
       apiServiceProvider.overrideWithValue(api),
       keyManagerProvider.overrideWithValue(FakeKeys()),
-      connectivityServiceProvider.overrideWithValue(FakeConnectivity()),
+      connectivityServiceProvider
+          .overrideWithValue(connectivity ?? FakeConnectivity()),
     ];

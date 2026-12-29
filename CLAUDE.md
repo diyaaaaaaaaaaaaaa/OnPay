@@ -32,7 +32,8 @@ The developer is on Windows with PowerShell. Keep this file updated as bugs get 
 
 ## Rules
 
-- Work on a local branch. If the repo has no commits, commit the current state first as a baseline. Make small commits. Do not push.
+- The user makes every commit and push. Never run `git add`, `commit`, `push`, `merge`, `rebase` or switch branches, including commands that stage files (`git mv`, `git rm`).
+- Leave changes uncommitted. Stop after each small working change, list the files that belong to it, and wait for the user to say continue.
 - Never commit, print or overwrite `backend/.env`.
 - Every backend bug fix needs an automated test.
 - Don't refactor or restyle unrelated code or add dependencies without asking.
@@ -83,14 +84,15 @@ Also:
 
 ## Phases
 
-- **Phase 1 (done, on branch `fix/phase-1-backend`):** setup check and backend (bugs 1-5, 7).
+- All three phases are merged into `main` and pushed. The old `fix/*` branches are no longer needed.
+- **Phase 1 (done):** setup check and backend (bugs 1-5, 7).
 - **Phase 2 (done; the user ran the checklist on their phone and it passed):** app login (rest of 2, 8, 9):
   - Open `auth_screen` when there is no session, and add a logout button.
   - Refuse logout while payments are unsynced, because it would lose them.
   - Tokens last one day. When one expires, keep offline payments working and ask the user to log in again before syncing. Only the same account may log back in until logout.
   - Bump the local database version to clear old demo data.
   - Ignore server responses that arrive after logout.
-- **Phase 3 (code done on `fix/phase-3-balances`, two-device check pending):** app balances (6, 10).
+- **Phase 3 (done; the two-phone test passed):** app balances (6, 10).
   - Decided: remove all offline token endpoints and code; keep the `offline_tokens` table (no data-deleting migration).
   - Login screen text: "OnPay" / "Pay online or offline".
 - **Separate later task:** upgrade `zod` (major version).

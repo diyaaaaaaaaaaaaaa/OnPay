@@ -11,6 +11,7 @@ import '../providers/auth_provider.dart';
 import '../providers/wallet_provider.dart';
 import '../services/payment_service.dart';
 import '../services/sync_service.dart';
+import '../utils/errors.dart';
 import '../utils/money.dart';
 
 class SendScreen extends ConsumerStatefulWidget {
@@ -54,13 +55,13 @@ class _SendScreenState extends ConsumerState<SendScreen> {
 
     _scannedOnce = true;
     try {
-      final parsed = jsonDecode(payload) as Map<String, dynamic>;
+      final parsed = decodeQr(payload);
       final request = PaymentRequest.fromJson(parsed);
       if (request.qrType != 'PAYMENT_REQUEST') {
-        throw const FormatException('QR is not a payment request.');
+        throw const UserError('QR is not a payment request.');
       }
       if (DateTime.now().toUtc().isAfter(request.expiresAtUtc)) {
-        throw const FormatException('Payment request QR has expired.');
+        throw const UserError('Payment request QR has expired.');
       }
 
       setState(() {
@@ -73,7 +74,8 @@ class _SendScreenState extends ConsumerState<SendScreen> {
       });
     } catch (error) {
       setState(() {
-        _error = error.toString().replaceFirst('FormatException: ', '');
+        _error = userMessage(error,
+            fallback: 'Could not read this request. Scan it again.');
       });
     }
   }
