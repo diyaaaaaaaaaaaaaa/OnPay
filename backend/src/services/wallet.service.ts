@@ -12,19 +12,7 @@ export class WalletService {
     return wallet;
   }
 
-  async mintOfflineTokens(userId: string, amount: number) {
-    return this.walletRepository.mintOfflineToken(userId, amount);
-  }
-
-  async listOfflineTokens(userId: string, status?: string) {
-    return this.walletRepository.listOfflineTokens(userId, status);
-  }
-
-  async syncOfflineTokenSpent(userId: string, tokenId: string) {
-    return this.walletRepository.syncOfflineTokenSpent(userId, tokenId);
-  }
-
-  async redeemOfflineToken(currentUserId: string, tokenPayload: { id: string; ownerUserId: string; amount: number; signature: string; issuedAt: string; }) {
-    return this.walletRepository.redeemOfflineToken(currentUserId, tokenPayload);
+  async convertToOffline(userId: string, amount: number): Promise<WalletBalances> {
+    return this.walletRepository.convertToOffline(userId, amount);
   }
 }

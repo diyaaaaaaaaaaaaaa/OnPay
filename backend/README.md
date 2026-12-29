@@ -50,10 +50,7 @@ All paths start with `/api`. All except `/health`, `/auth/register` and `/auth/l
 | POST | `/auth/login` | Log in |
 | POST | `/auth/register-key` | Save the device's public key |
 | GET | `/wallet/balance` | Online and offline balances |
-| POST | `/wallet/mint-offline-tokens` | Move online balance to offline |
-| GET | `/wallet/offline-tokens` | List offline tokens |
-| POST | `/wallet/sync-offline-token-spent` | Mark a token as spent |
-| POST | `/wallet/redeem-offline-token` | Redeem a token |
+| POST | `/wallet/convert-to-offline` | Move online balance to offline (`{ "amount": paise }`) |
 | GET | `/transactions` | Transaction history |
 | POST | `/transactions` | Online transfer |
 | POST | `/sync` | Settle signed offline payments |

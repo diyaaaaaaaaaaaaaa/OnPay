@@ -24,14 +24,3 @@ export type SyncResult = {
   status: 'CONFIRMED' | 'REJECTED';
   rejectionReason: SyncRejectionReason | null;
 };
-
-export type OfflineTokenRecord = {
-  id: string;
-  ownerUserId: string;
-  amount: number;
-  status: 'ISSUED' | 'SPENT' | 'REDEEMED' | 'REVOKED';
-  signature: string;
-  issuedAt: string;
-  spentAt: string | null;
-  redeemedAt: string | null;
-};

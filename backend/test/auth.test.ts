@@ -27,10 +27,7 @@ test('login with a wrong password is refused', async () => {
 test('protected routes need a valid token', async () => {
   const routes: [string, string][] = [
     ['GET', '/wallet/balance'],
-    ['GET', '/wallet/offline-tokens'],
-    ['POST', '/wallet/mint-offline-tokens'],
-    ['POST', '/wallet/sync-offline-token-spent'],
-    ['POST', '/wallet/redeem-offline-token'],
+    ['POST', '/wallet/convert-to-offline'],
     ['GET', '/transactions'],
     ['POST', '/transactions'],
     ['POST', '/sync'],
