@@ -63,6 +63,16 @@ GET {{baseUrl}}/wallet/balance
 Authorization: Bearer {{bobToken}}
 
 ###
+# Alice moves Rs. 100.00 from online to offline
+POST {{baseUrl}}/wallet/convert-to-offline
+Content-Type: {{contentType}}
+Authorization: Bearer {{aliceToken}}
+
+{
+  "amount": 10000
+}
+
+###
 # Alice sends Bob Rs. 250.00 (25000 paise)
 POST {{baseUrl}}/transactions
 Content-Type: {{contentType}}

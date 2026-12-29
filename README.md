@@ -47,4 +47,6 @@ mobile/                 Flutter app (Riverpod, sqflite)
 Balances and payments are stored as whole paise: `25000` means Rs. 250.00.
 
 - `online_balance`: spent through the server
-- `offline_balance`: can be spent without a connection
+- `offline_balance`: can be spent without a connection, minus payments not yet synced
+
+Money received offline is pending until it syncs, then appears in the online balance.

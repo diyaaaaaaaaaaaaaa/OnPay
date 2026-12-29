@@ -9,6 +9,10 @@ The developer is on Windows with PowerShell. Keep this file updated as bugs get 
 - Signed string: `transaction_id|from_user_id|to_user_id|amount|currency|timestamp`. The app and server must build it identically.
 - Amounts are whole paise. New wallets start with 500000 online and 500000 offline.
 - Settling takes money from the sender's `offline_balance` and adds it to the receiver's `online_balance`.
+- `POST /api/wallet/convert-to-offline { amount }` moves online money to offline. The app never retries it.
+- App balances: the local wallet holds server balances as received. Spendable offline = that minus unsynced outgoing payments (`mobile/lib/db/ledger.dart`). Never add or subtract balances on the phone.
+- All loading and changing of server balances goes through the one queue in `services/sync_service.dart`: sync pending, then history, then wallet.
+- Local payments are keyed by id, sender, receiver, amount and time (database version 4).
 - The backend needs Node 22.12+ because `@noble/ed25519` is ESM-only.
 - Login: `screens/auth_screen.dart` and `providers/auth_controller_provider.dart`. A session with an empty token means "expired".
 - Every server reply that writes account data goes through `providers/session_guard.dart` (`authorized` for the request, `apply` for the write), so late replies are dropped after logout.
@@ -48,11 +52,11 @@ Bugs 1-5 were reproduced against a running server. Bugs 6-10 were found by readi
    Put this in a new migration, 003. It must be safe to run repeatedly, because the runner re-runs every file.
 4. [x] One bad payment fails the whole sync batch. Validate and settle each payment separately, in its own DB transaction. Return REJECTED with INVALID_TRANSACTION for malformed items, self-payments, unknown receivers, non-INR, or payments the user isn't part of. On an unexpected DB error, leave that payment out of the results so the phone retries it. Lock wallets before the duplicate check so both phones can sync at once.
 5. [x] `redeem-offline-token` trusts the amount sent by the client: a 1000-paise token was redeemed for 300000. Use the amount in the database and reject mismatches. Mint and redeem amounts must be whole numbers.
-6. [ ] The app replaces local balances and history with the server's every 30 seconds (`app_mode_provider`, `wallet_provider`, `transactions_provider`, `sync_service`). This restores money already spent offline, hides pending payments, and undoes "Convert to Offline", which only changes local state and never calls `/wallet/mint-offline-tokens`.
+6. [x] The app replaces local balances and history with the server's every 30 seconds (`app_mode_provider`, `wallet_provider`, `transactions_provider`, `sync_service`). This restores money already spent offline, hides pending payments, and undoes "Convert to Offline", which only changes local state and never calls `/wallet/mint-offline-tokens`.
 7. [x] Online transfers return an empty timestamp, which probably crashes the History screen (`DateTime.parse('')`). Fall back to `created_at` on the server.
 8. [x] `AndroidManifest.xml` in `main` lacks the INTERNET permission; only debug and profile have it.
 9. [x] The app invents a Rs. 5000 + 5000 balance whenever both balances are 0. Remove those defaults and backfills.
-10. [ ] Received offline payments are added to the receiver's local offline balance, but the server credits their online balance. The receiver could spend money that hasn't settled. Show it as pending and not spendable.
+10. [x] Received offline payments are added to the receiver's local offline balance, but the server credits their online balance. The receiver could spend money that hasn't settled. Show it as pending and not spendable.
 
 Also:
 
@@ -64,15 +68,15 @@ Also:
 
 - `cd backend; npm test` uses real PostgreSQL, in the DATABASE_URL database name plus `_test`. `npm run lint` also type-checks the tests.
 - In `mobile/`: `flutter analyze`, `flutter test`, `flutter build apk --debug`.
-- Baseline before Phase 2: analyze 5 issues (2 warnings, 3 infos), 2 tests passing. After: 3 infos, 15 tests passing.
+- Baseline before Phase 2: analyze 5 issues (2 warnings, 3 infos), 2 tests passing. After: 3 infos, 15 tests passing. After Phase 3: 3 infos, 27 tests passing.
 - Flutter tests use the fakes in `mobile/test/fakes.dart`. The SQLite upgrade and secure storage are not covered by them.
 
 ## Noticed, not fixed
 
-- History can hold two rows with the same transaction id (bug 3b). The app keys local rows by id only (Phase 3).
-- The server returns device timestamps as `...00.000Z`; the app signs `...00Z`. Don't rebuild the signed string from server history (Phase 3).
+- The fake database in `mobile/test/fakes.dart` shares the money rules with the real one, but the SQL and the version 3 to 4 upgrade have no automated test.
+- An online transfer whose reply is lost shows "failed" although it may have gone through; retrying sends twice.
+- The server returns device timestamps as `...00.000Z`; the app signs `...00Z`. Don't rebuild the signed string from server history.
 - Payments dated in the future never expire.
-- Offline tokens and signed QR payments draw on the same `offline_balance`, so one can spend what the other reserved.
 - `POST /transactions` answers in camelCase (other endpoints use snake_case) and accepts your own id in upper case as receiver.
 - The error handler returns raw error messages, including database errors.
 - `npm audit` reports 2: `zod` (high, the fix is a major upgrade) and `qs` (moderate, pinned by express 4).
@@ -86,7 +90,7 @@ Also:
   - Tokens last one day. When one expires, keep offline payments working and ask the user to log in again before syncing. Only the same account may log back in until logout.
   - Bump the local database version to clear old demo data.
   - Ignore server responses that arrive after logout.
-- **Phase 3:** app balances (6, 10).
+- **Phase 3 (code done on `fix/phase-3-balances`, two-device check pending):** app balances (6, 10).
   - Decided: remove all offline token endpoints and code; keep the `offline_tokens` table (no data-deleting migration).
   - Login screen text: "OnPay" / "Pay online or offline".
 - **Separate later task:** upgrade `zod` (major version).
