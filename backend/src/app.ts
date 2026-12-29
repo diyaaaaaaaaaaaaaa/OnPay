@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import routes from './routes';
+import { ConflictError } from './utils/conflict-error';
 
 export const createApp = () => {
   const app = express();
@@ -14,7 +15,7 @@ export const createApp = () => {
 
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (error instanceof Error) {
-      return res.status(400).json({
+      return res.status(error instanceof ConflictError ? 409 : 400).json({
         message: error.message,
       });
     }

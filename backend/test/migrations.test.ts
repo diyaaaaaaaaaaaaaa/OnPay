@@ -40,3 +40,42 @@ test('migration 003 upgrades an existing database and can run repeatedly', async
   assert.deepEqual(keys.rows, [{ public_key: 'old-key' }]);
   assert.equal((await app.pool.query('SELECT count(*)::int AS n FROM transactions')).rows[0].n, 1);
 });
+
+test('migration 004 keeps existing payments and can run repeatedly', async () => {
+  // Rebuild the _test database as it was before 004, with payments in it.
+  await app.pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  for (const file of ['001_init.sql', '002_offline_tokens.sql', '003_payment_identity_and_user_keys.sql']) {
+    await app.pool.query(await readFile(path.join(backendRoot, 'src/db/migrations', file), 'utf8'));
+  }
+  const users = await app.pool.query(
+    `INSERT INTO users (name, phone, password_hash) VALUES ('A', '6000000001', 'x'), ('B', '6000000002', 'x') RETURNING id`,
+  );
+  const [from, to] = users.rows.map((row) => row.id);
+  await app.pool.query(
+    `INSERT INTO transactions (id, from_user_id, to_user_id, amount, type, status, payload_hash)
+     VALUES (gen_random_uuid(), $1, $2, 100, 'ONLINE', 'CONFIRMED', ''),
+            (gen_random_uuid(), $1, $2, 100, 'ONLINE', 'CONFIRMED', ''),
+            (gen_random_uuid(), $1, $2, 200, 'OFFLINE', 'CONFIRMED', 'hash')`,
+    [from, to],
+  );
+  const rows = async () =>
+    (await app.pool.query('SELECT id, amount, type, status, payload_hash, created_at FROM transactions ORDER BY id')).rows;
+  const before = await rows();
+
+  for (const output of [runMigrations(app.databaseUrl), runMigrations(app.databaseUrl)]) {
+    assert.match(output, /004_online_request_id\.sql/);
+    assert.match(output, /Migrations completed/);
+  }
+
+  assert.deepEqual(await rows(), before);
+  const added = await app.pool.query('SELECT count(request_id)::int AS n FROM transactions');
+  assert.equal(added.rows[0].n, 0);
+  await app.pool.query('UPDATE transactions SET request_id = gen_random_uuid() WHERE amount = 200');
+  await assert.rejects(
+    app.pool.query(
+      `UPDATE transactions SET request_id = (SELECT request_id FROM transactions WHERE amount = 200)
+       WHERE amount = 100`,
+    ),
+    /idx_transactions_sender_request/,
+  );
+});

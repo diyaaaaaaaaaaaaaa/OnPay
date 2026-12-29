@@ -72,35 +72,12 @@ test('bug 4: a database error leaves only that payment out, so the phone retries
   assert.equal((await app.sync(sender, [failing])).results[0].status, 'CONFIRMED');
 });
 
-// Holding the sender's wallet forces both requests to overlap inside the database.
-const whileWalletLocked = async <T>(userId: string, waiters: number, start: () => Promise<T>) => {
-  const blocker = await app.pool.connect();
-  try {
-    await blocker.query('BEGIN');
-    await blocker.query('SELECT 1 FROM wallets WHERE user_id = $1 FOR UPDATE', [userId]);
-    const running = start();
-    for (let attempt = 0; ; attempt += 1) {
-      const waiting = await app.pool.query(
-        `SELECT count(*)::int AS n FROM pg_stat_activity
-         WHERE datname = current_database() AND wait_event_type = 'Lock'`,
-      );
-      if (waiting.rows[0].n >= waiters) break;
-      assert.ok(attempt < 200, 'requests never reached the wallet lock');
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    await blocker.query('COMMIT');
-    return await running;
-  } finally {
-    blocker.release();
-  }
-};
-
 test('bug 4: both phones can sync the same payment at once', async () => {
   const sender = await app.registerWithKey();
   const receiver = await app.registerWithKey();
   const payment = signedPayment(sender.key, { from_user_id: sender.id, to_user_id: receiver.id, amount: 1000 });
 
-  const responses = await whileWalletLocked(sender.id, 2, () =>
+  const responses = await app.whileWalletLocked(sender.id, 2, () =>
     Promise.all([app.sync(sender, [payment]), app.sync(receiver, [payment])]),
   );
 

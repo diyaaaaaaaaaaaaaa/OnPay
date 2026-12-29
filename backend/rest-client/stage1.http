@@ -80,7 +80,8 @@ Authorization: Bearer {{aliceToken}}
 
 {
   "receiverUserId": "{{bobUserId}}",
-  "amount": 25000
+  "amount": 25000,
+  "requestId": "5f0c2a1e-3b7d-4c9a-9e21-7a1d2b3c4d5e"
 }
 
 ###

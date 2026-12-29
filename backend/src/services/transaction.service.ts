@@ -5,6 +5,7 @@ export type CreateTransactionPayload = {
   senderUserId: string;
   receiverUserId: string;
   amount: number;
+  requestId?: string;
 };
 
 export class TransactionService {

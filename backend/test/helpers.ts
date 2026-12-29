@@ -165,13 +165,36 @@ export const startTestApp = async () => {
     return response.body as { online_balance: number; offline_balance: number };
   };
 
+  // Holding the sender's wallet forces the requests to overlap inside the database.
+  const whileWalletLocked = async <T>(userId: string, waiters: number, start: () => Promise<T>) => {
+    const blocker = await pool.connect();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT 1 FROM wallets WHERE user_id = $1 FOR UPDATE', [userId]);
+      const running = start();
+      for (let attempt = 0; ; attempt += 1) {
+        const waiting = await pool.query(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        if (waiting.rows[0].n >= waiters) break;
+        assert.ok(attempt < 200, 'requests never reached the wallet lock');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await blocker.query('COMMIT');
+      return await running;
+    } finally {
+      blocker.release();
+    }
+  };
+
   const close = async () => {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
     await pool.end();
   };
 
-  return { api, pool, register, registerWithKey, useKey, sync, balances, close, databaseUrl: url };
+  return { api, pool, register, registerWithKey, useKey, sync, balances, whileWalletLocked, close, databaseUrl: url };
 };
 
 export type TestApp = Awaited<ReturnType<typeof startTestApp>>;

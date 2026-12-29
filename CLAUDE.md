@@ -13,6 +13,8 @@ The developer is on Windows with PowerShell. Keep this file updated as bugs get 
 - App balances: the local wallet holds server balances as received. Spendable offline = that minus unsynced outgoing payments (`mobile/lib/db/ledger.dart`). Never add or subtract balances on the phone.
 - All loading and changing of server balances goes through the one queue in `services/sync_service.dart`: sync pending, then history, then wallet.
 - Local payments are keyed by id, sender, receiver, amount and time (database version 4).
+- `POST /api/transactions` accepts an optional `requestId` (UUID), unique per sender (migration 004). A repeat returns the original; other details get 409; a refused payment does not use the ID. The app does not send it yet.
+- The server answers 400 for its own errors too, so a client must not read every 400 as "refused".
 - The backend needs Node 22.12+ because `@noble/ed25519` is ESM-only.
 - Login: `screens/auth_screen.dart` and `providers/auth_controller_provider.dart`. A session with an empty token means "expired".
 - Every server reply that writes account data goes through `providers/session_guard.dart` (`authorized` for the request, `apply` for the write), so late replies are dropped after logout.

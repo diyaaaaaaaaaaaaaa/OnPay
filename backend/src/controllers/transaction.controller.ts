@@ -8,6 +8,8 @@ import { TransactionService } from '../services/transaction.service';
 const createTransactionSchema = z.object({
   receiverUserId: z.string().uuid(),
   amount: z.number().int().positive(),
+  // Optional until every installed app sends it.
+  requestId: z.string().uuid().optional(),
 });
 
 const base64UrlSchema = z.string().regex(/^[A-Za-z0-9_-]+={0,2}$/);
@@ -67,6 +69,7 @@ export class TransactionController {
       senderUserId,
       receiverUserId: payload.receiverUserId,
       amount: payload.amount,
+      requestId: payload.requestId,
     });
 
     return res.status(201).json(transaction);

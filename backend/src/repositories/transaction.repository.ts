@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { PoolClient } from 'pg';
 import { pool } from '../db/pool';
 import { SyncResult } from '../models/types';
+import { ConflictError } from '../utils/conflict-error';
 
 export type OfflineSyncTransactionInput = {
   transactionId: string;
@@ -111,12 +112,33 @@ export class TransactionRepository {
     senderUserId: string;
     receiverUserId: string;
     amount: number;
+    requestId?: string;
   }): Promise<TransactionRecord> {
     const client = await pool.connect();
 
     try {
       await client.query('BEGIN');
       await this.lockWallets(client, [params.senderUserId, params.receiverUserId]);
+
+      // Checked after locking the sender's wallet, so a repeat sent at the same moment
+      // waits here and then finds the first one.
+      if (params.requestId) {
+        const original = await client.query(
+          `SELECT * FROM transactions WHERE from_user_id = $1 AND request_id = $2`,
+          [params.senderUserId, params.requestId],
+        );
+        const row = original.rows[0];
+        if (row) {
+          if (
+            String(row.to_user_id) !== params.receiverUserId.toLowerCase() ||
+            Number(row.amount) !== params.amount
+          ) {
+            throw new ConflictError('This request ID was already used for a different payment');
+          }
+          await client.query('COMMIT');
+          return mapTransactionRow(row, params.senderUserId);
+        }
+      }
 
       const senderWallet = await this.getWalletForUpdate(client, params.senderUserId);
       if (!senderWallet) {
@@ -144,12 +166,13 @@ export class TransactionRepository {
             amount,
             currency,
             type,
-            status
+            status,
+            request_id
           )
-          VALUES (gen_random_uuid(), $1, $2, $3, 'INR', 'ONLINE', 'CONFIRMED')
+          VALUES (gen_random_uuid(), $1, $2, $3, 'INR', 'ONLINE', 'CONFIRMED', $4)
           RETURNING *
         `,
-        [params.senderUserId, params.receiverUserId, params.amount],
+        [params.senderUserId, params.receiverUserId, params.amount, params.requestId ?? null],
       );
 
       await client.query('COMMIT');
