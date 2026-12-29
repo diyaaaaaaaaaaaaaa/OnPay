@@ -60,14 +60,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
             children: [
               const SizedBox(height: 12),
               Text(
-                'Offline Wallet',
+                'OnPay',
                 style: Theme.of(context)
                     .textTheme
                     .headlineMedium
                     ?.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
-              const Text('Phase 1 + Phase 2 foundation app'),
+              const Text('Pay online or offline'),
               const SizedBox(height: 24),
               TabBar(
                 controller: _tabController,
