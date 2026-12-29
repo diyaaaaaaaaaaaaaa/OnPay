@@ -80,11 +80,13 @@ Also:
 ## Phases
 
 - **Phase 1 (done, on branch `fix/phase-1-backend`):** setup check and backend (bugs 1-5, 7).
-- **Phase 2 (code done, phone check pending):** app login (rest of 2, 8, 9):
+- **Phase 2 (done; the user ran the checklist on their phone and it passed):** app login (rest of 2, 8, 9):
   - Open `auth_screen` when there is no session, and add a logout button.
   - Refuse logout while payments are unsynced, because it would lose them.
   - Tokens last one day. When one expires, keep offline payments working and ask the user to log in again before syncing. Only the same account may log back in until logout.
   - Bump the local database version to clear old demo data.
   - Ignore server responses that arrive after logout.
 - **Phase 3:** app balances (6, 10).
-  - Open decision: offline tokens and QR payments share `offline_balance`. Suggested: remove the token redeem / spent / list endpoints and keep only "move online to offline".
+  - Decided: remove all offline token endpoints and code; keep the `offline_tokens` table (no data-deleting migration).
+  - Login screen text: "OnPay" / "Pay online or offline".
+- **Separate later task:** upgrade `zod` (major version).
