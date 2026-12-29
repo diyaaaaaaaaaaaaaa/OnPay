@@ -112,6 +112,12 @@ class DatabaseHelper {
     await database;
   }
 
+  /// The next use opens the database again, as after an app restart.
+  Future<void> close() async {
+    await _database?.close();
+    _database = null;
+  }
+
   Future<void> saveSession(AuthSession session) async {
     final db = await database;
     await db.insert(

@@ -70,11 +70,11 @@ Also:
 - `cd backend; npm test` uses real PostgreSQL, in the DATABASE_URL database name plus `_test`. `npm run lint` also type-checks the tests.
 - In `mobile/`: `flutter analyze`, `flutter test`, `flutter build apk --debug`.
 - Baseline before Phase 2: analyze 5 issues (2 warnings, 3 infos), 2 tests passing. After: 3 infos, 15 tests passing. After Phase 3: 3 infos, 27 tests passing.
-- Flutter tests use the fakes in `mobile/test/fakes.dart`. The SQLite upgrade and secure storage are not covered by them.
+- Flutter tests use the fakes in `mobile/test/fakes.dart`. `mobile/test/database_test.dart` runs the real `DatabaseHelper` (SQL and upgrades) on temporary databases with `sqflite_common_ffi`, a dev dependency. Secure storage is not covered.
 
 ## Noticed, not fixed
 
-- The fake database in `mobile/test/fakes.dart` shares the money rules with the real one, but the SQL and the version 3 to 4 upgrade have no automated test.
+- The fake database in `mobile/test/fakes.dart` repeats the real database's logic; change both together.
 - An online transfer whose reply is lost shows "failed" although it may have gone through; retrying sends twice.
 - The server returns device timestamps as `...00.000Z`; the app signs `...00Z`. Don't rebuild the signed string from server history.
 - Payments dated in the future never expire.
