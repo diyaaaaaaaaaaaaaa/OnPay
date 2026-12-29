@@ -12,6 +12,14 @@ The developer is on Windows with PowerShell. Keep this file updated as bugs get 
 - The backend needs Node 22.12+ because `@noble/ed25519` is ESM-only.
 - `mobile/lib/screens/auth_screen.dart` and `providers/auth_controller_provider.dart` contain a login UI that nothing opens. The app silently uses `/auth/demo-session` instead.
 
+## Setup
+
+- Flutter 3.24.5 in `C:\src\flutter`. Never run `flutter upgrade`.
+- Android SDK: `%LOCALAPPDATA%\Android\Sdk`. `sdkmanager` is retired; use `cmdline-tools\latest\bin\android sdk install`, with `/` in package names.
+- `flutter doctor` may say "Android license status unknown". Ignore it if builds work.
+- PostgreSQL uses a separate `onpay` account.
+- Phone over USB: `adb reverse tcp:4000 tcp:4000`, then `flutter run --dart-define=API_BASE_URL=http://127.0.0.1:4000/api`.
+
 ## Decisions
 
 - Android only for now. Delete `mobile/windows`, `linux`, `macos` and `web`, and their entries in `mobile/.metadata`. Keep `ios`.
@@ -54,7 +62,8 @@ Also:
 ## Testing
 
 - `cd backend; npm test` uses real PostgreSQL, in the DATABASE_URL database name plus `_test`. `npm run lint` also type-checks the tests.
-- Flutter and the Android SDK were not installed during Phase 1, so no Dart code has been run. The project was created with Flutter 3.24.5.
+- In `mobile/`: `flutter analyze`, `flutter test`, `flutter build apk --debug`.
+- Baseline before Phase 2: analyze 5 issues (2 warnings, 3 infos), 2 tests passing.
 
 ## Noticed, not fixed
 
@@ -64,7 +73,7 @@ Also:
 - Offline tokens and signed QR payments draw on the same `offline_balance`, so one can spend what the other reserved.
 - `POST /transactions` answers in camelCase (other endpoints use snake_case) and accepts your own id in upper case as receiver.
 - The error handler returns raw error messages, including database errors.
-- `npm audit --omit=dev` reports 6 vulnerabilities.
+- `npm audit` reports 2: `zod` (high, the fix is a major upgrade) and `qs` (moderate, pinned by express 4).
 
 ## Phases
 
