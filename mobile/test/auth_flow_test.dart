@@ -30,7 +30,7 @@ void main() {
     db.session = alice;
     db.wallet = aliceWallet;
     if (withPendingPayment) {
-      db.transactions[pendingPayment.transactionId] = pendingPayment;
+      db.add(pendingPayment);
     }
   }
 
@@ -129,7 +129,7 @@ void main() {
     expect(find.text(expiredBanner), findsOneWidget);
     expect(db.session!.userId, alice.userId);
     expect(db.session!.token, isEmpty);
-    expect(db.transactions.values.single.status, pendingPayment.status);
+    expect(db.rows.single.status, pendingPayment.status);
     expect(db.wallet!.offlineBalance, 500000);
 
     api.serverError = null;
@@ -144,7 +144,7 @@ void main() {
     expect(find.byType(LoginAgainScreen), findsNothing);
     expect(find.text(expiredBanner), findsNothing);
     expect(db.session!.token, alice.token);
-    expect(db.transactions.values.single.status,
+    expect(db.rows.single.status,
         OfflineTransactionStatus.confirmed);
   });
 
@@ -174,7 +174,7 @@ void main() {
 
       expect(db.session!.token, alice.token);
       expect(container.read(authSessionProvider)!.token, alice.token);
-      expect(db.transactions.values.single.status, pendingPayment.status);
+      expect(db.rows.single.status, pendingPayment.status);
     }
   });
 
@@ -191,7 +191,7 @@ void main() {
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.textContaining('1 payment has not synced yet'), findsOneWidget);
     expect(db.session, isNotNull);
-    expect(db.transactions, isNotEmpty);
+    expect(db.rows, isNotEmpty);
   });
 
   testWidgets('logout syncs pending payments first, then clears the phone',
@@ -209,62 +209,52 @@ void main() {
     expect(find.byType(AuthScreen), findsOneWidget);
     expect(db.session, isNull);
     expect(db.wallet, isNull);
-    expect(db.transactions, isEmpty);
+    expect(db.rows, isEmpty);
   });
 
-  test('a wallet reply that arrives after logout is ignored', () async {
+  /// Holds Alice's refresh, logs out, logs in as [next], then releases it.
+  Future<ProviderContainer> releaseAfterSwitching({bool logInBob = true}) async {
     loggedInAsAlice();
     final container = await startContainer();
     final gate = api.hold = Completer<void>();
-    // The app keeps watching this provider, as the listener does here.
-    container.listen(walletBootstrapProvider, (_, __) {});
+    final staleRefresh = container.read(syncServiceProvider).syncIfOnline();
     await pumpEventQueue();
 
-    expect(await container.read(authControllerProvider.notifier).logout(),
-        isNull);
+    final auth = container.read(authControllerProvider.notifier);
+    expect(await auth.logout(), isNull);
+    if (logInBob) {
+      api.account = bob;
+      await auth.login(phone: bob.phone, password: 'secret123');
+    }
     gate.complete();
-    await pumpEventQueue();
+    await staleRefresh;
+    return container;
+  }
+
+  test('a reply that arrives after logout is ignored', () async {
+    api.history[pendingPayment.paymentKey] =
+        pendingPayment.withOutcome(OfflineTransactionStatus.confirmed, null);
+    final container = await releaseAfterSwitching(logInBob: false);
 
     expect(db.wallet, isNull);
+    expect(db.rows, isEmpty);
     expect(container.read(walletProvider).onlineBalance, 0);
   });
 
-  test('a sync reply for the previous user does not reach the next one',
-      () async {
-    loggedInAsAlice(withPendingPayment: true);
-    final container = await startContainer();
-    final gate = api.hold = Completer<void>();
-    final staleSync = container.read(syncServiceProvider).syncIfOnline();
-    await pumpEventQueue();
-
-    // Another sync gets through, so Alice can log out and Bob can log in.
-    final auth = container.read(authControllerProvider.notifier);
-    expect(await auth.logout(), isNull);
-    api.account = bob;
-    await auth.login(phone: bob.phone, password: 'secret123');
-    gate.complete();
-    await staleSync;
+  test('a reply for the previous user does not reach the next one', () async {
+    api.history[pendingPayment.paymentKey] =
+        pendingPayment.withOutcome(OfflineTransactionStatus.confirmed, null);
+    final container = await releaseAfterSwitching();
 
     expect(db.session!.userId, bob.userId);
     expect(db.wallet, isNull);
-    expect(db.transactions, isEmpty);
+    expect(db.rows, isEmpty);
     expect(container.read(transactionsProvider), isEmpty);
   });
 
   test('a late 401 does not expire a newer login', () async {
-    loggedInAsAlice();
-    final container = await startContainer();
-    final gate = api.hold = Completer<void>();
     api.serverError = httpError(401);
-    final staleSync = container.read(syncServiceProvider).syncIfOnline();
-    await pumpEventQueue();
-
-    final auth = container.read(authControllerProvider.notifier);
-    expect(await auth.logout(), isNull);
-    api.account = bob;
-    await auth.login(phone: bob.phone, password: 'secret123');
-    gate.complete();
-    await staleSync;
+    await releaseAfterSwitching();
 
     expect(db.session!.token, bob.token);
   });

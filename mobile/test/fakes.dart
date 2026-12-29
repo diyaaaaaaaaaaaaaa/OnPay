@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:offline_wallet/crypto/key_manager.dart';
 import 'package:offline_wallet/db/database_helper.dart';
+import 'package:offline_wallet/db/ledger.dart';
 import 'package:offline_wallet/models/auth_session.dart';
 import 'package:offline_wallet/models/transaction.dart';
 import 'package:offline_wallet/models/wallet.dart';
@@ -67,10 +68,16 @@ const pendingPayment = WalletTransaction(
   createdAt: '2026-01-01T00:00:00Z',
 );
 
+/// In memory, with the same money rules as the real database. Each method does
+/// its work without awaiting in between, like a database transaction.
 class FakeDatabase implements DatabaseHelper {
   AuthSession? session;
   Wallet? wallet;
-  final transactions = <String, WalletTransaction>{};
+  final _rows = <String, WalletTransaction>{};
+
+  List<WalletTransaction> get rows => _rows.values.toList();
+
+  void add(WalletTransaction t) => _rows[t.paymentKey] = t;
 
   @override
   Future<void> initialize() async {}
@@ -86,50 +93,53 @@ class FakeDatabase implements DatabaseHelper {
       wallet?.userId == userId ? wallet : null;
 
   @override
-  Future<void> saveWallet(Wallet value) async => wallet = value;
+  Future<List<WalletTransaction>> getTransactions() async => rows;
 
   @override
-  Future<void> updateWalletBalances({
-    required String userId,
-    int? onlineBalance,
-    int? offlineBalance,
-    String? lastSyncedAt,
-  }) async {
-    wallet = wallet?.copyWith(
-      onlineBalance: onlineBalance,
-      offlineBalance: offlineBalance,
-      lastSyncedAt: lastSyncedAt,
-    );
-  }
-
-  @override
-  Future<void> upsertOfflineTransaction(WalletTransaction value) async =>
-      transactions[value.transactionId] = value;
-
-  @override
-  Future<List<WalletTransaction>> getTransactions() async =>
-      transactions.values.toList();
-
-  @override
-  Future<List<WalletTransaction>> getPendingTransactions() async => transactions
-      .values
+  Future<List<WalletTransaction>> getPendingTransactions() async => rows
       .where((t) => t.status == OfflineTransactionStatus.pendingSync)
       .toList();
 
   @override
-  Future<WalletTransaction?> getTransactionById(String id) async =>
-      transactions[id];
+  Future<bool> addOutgoingPayment(WalletTransaction payment) async {
+    final current = wallet;
+    if (current == null ||
+        payment.amount > spendableOffline(current, rows, payment.fromUserId)) {
+      return false;
+    }
+    add(payment);
+    return true;
+  }
 
   @override
-  Future<void> updateTransactionSyncResult({
-    required String transactionId,
-    required OfflineTransactionStatus status,
-    String? rejectionReason,
+  Future<bool> addIncomingPayment(WalletTransaction payment) async {
+    if (rows.any((t) => t.transactionId == payment.transactionId)) {
+      return false;
+    }
+    add(payment);
+    return true;
+  }
+
+  @override
+  Future<void> applyServerState({
+    Wallet? wallet,
+    List<SyncResult> results = const [],
+    List<WalletTransaction> history = const [],
   }) async {
-    final existing = transactions[transactionId];
-    if (existing != null) {
-      transactions[transactionId] = existing.copyWith(
-          status: status, rejectionReason: rejectionReason);
+    for (final result in results) {
+      for (final t in rows) {
+        if (t.transactionId == result.transactionId &&
+            t.status == OfflineTransactionStatus.pendingSync) {
+          add(t.withOutcome(offlineTransactionStatusFromString(result.status),
+              result.rejectionReason));
+        }
+      }
+    }
+    for (final server in history) {
+      add(mergeWithServer(_rows[server.paymentKey], server));
+    }
+    if (wallet != null) {
+      this.wallet = wallet;
     }
   }
 
@@ -137,7 +147,7 @@ class FakeDatabase implements DatabaseHelper {
   Future<void> clearAccountData() async {
     session = null;
     wallet = null;
-    transactions.clear();
+    _rows.clear();
   }
 
   @override
@@ -158,13 +168,59 @@ class FakeApi implements ApiService {
 
   final registeredKeys = <String>[];
 
-  Future<void> _reply() async {
-    final gate = hold;
-    if (gate != null) {
-      hold = null;
-      await gate.future;
+  /// The server's side of the logged-in account.
+  int online = 500000;
+  int offline = 500000;
+  final history = <String, WalletTransaction>{};
+
+  /// Payments to reject, by transaction id, with the reason.
+  final rejections = <String, String>{};
+
+  /// The server moves the money, but the convert reply never arrives.
+  bool loseConvertReply = false;
+  int convertCalls = 0;
+
+  /// The most requests that were ever in progress together.
+  int mostAtOnce = 0;
+  int _active = 0;
+
+  Future<T> _reply<T>(T Function() answer) async {
+    _active += 1;
+    if (_active > mostAtOnce) mostAtOnce = _active;
+    try {
+      final gate = hold;
+      if (gate != null) {
+        hold = null;
+        await gate.future;
+      }
+      await Future<void>.delayed(Duration.zero);
+      if (serverError != null) throw serverError!;
+      return answer();
+    } finally {
+      _active -= 1;
     }
-    if (serverError != null) throw serverError!;
+  }
+
+  /// Settles a payment the way the server would.
+  void settle(WalletTransaction payment) {
+    if (history.containsKey(payment.paymentKey)) return;
+    final reason = rejections[payment.transactionId];
+    if (reason == null) {
+      if (payment.fromUserId == account.userId) offline -= payment.amount;
+      if (payment.toUserId == account.userId) online += payment.amount;
+    }
+    final direction = payment.fromUserId == account.userId
+        ? OfflineTransactionDirection.sent
+        : OfflineTransactionDirection.received;
+    history[payment.paymentKey] = WalletTransaction.fromApiMap({
+      ...payment.toJson(),
+      // The server writes milliseconds.
+      'timestamp': payment.timestampUtc.toIso8601String(),
+      'direction': direction.name.toUpperCase(),
+      'status': reason == null ? 'CONFIRMED' : 'REJECTED',
+      'rejection_reason': reason,
+      'created_at': payment.createdAt,
+    });
   }
 
   @override
@@ -200,36 +256,63 @@ class FakeApi implements ApiService {
   Future<Wallet> fetchWallet({
     required String token,
     required String userId,
-  }) async {
-    await _reply();
-    return Wallet(
-        userId: userId, onlineBalance: 500000, offlineBalance: 500000);
-  }
+  }) =>
+      _reply(() => Wallet(
+          userId: userId, onlineBalance: online, offlineBalance: offline));
 
   @override
   Future<List<WalletTransaction>> fetchTransactions({
     required String token,
-  }) async {
-    if (serverError != null) throw serverError!;
-    return const [];
-  }
+  }) =>
+      _reply(() => history.values.toList());
 
   @override
   Future<SyncTransactionsResponse> syncTransactions({
     required String token,
     required List<WalletTransaction> transactions,
     required String userId,
-  }) async {
-    await _reply();
-    return SyncTransactionsResponse(
-      results: [
-        for (final t in transactions)
-          SyncResult(transactionId: t.transactionId, status: 'CONFIRMED'),
-      ],
-      updatedBalances:
-          Wallet(userId: userId, onlineBalance: 1, offlineBalance: 1),
-    );
-  }
+  }) =>
+      _reply(() {
+        transactions.forEach(settle);
+        return SyncTransactionsResponse(
+          results: [
+            for (final t in transactions)
+              SyncResult(
+                transactionId: t.transactionId,
+                status: history[t.paymentKey]!.status ==
+                        OfflineTransactionStatus.confirmed
+                    ? 'CONFIRMED'
+                    : 'REJECTED',
+                rejectionReason: history[t.paymentKey]!.rejectionReason,
+              ),
+          ],
+          updatedBalances: Wallet(
+              userId: userId, onlineBalance: online, offlineBalance: offline),
+        );
+      });
+
+  @override
+  Future<Wallet> convertToOffline({
+    required String token,
+    required String userId,
+    required int amount,
+  }) =>
+      _reply(() {
+        convertCalls += 1;
+        if (amount > online) {
+          throw httpError(400, 'Insufficient online balance');
+        }
+        online -= amount;
+        offline += amount;
+        if (loseConvertReply) {
+          throw DioException(
+            requestOptions: RequestOptions(path: '/'),
+            type: DioExceptionType.receiveTimeout,
+          );
+        }
+        return Wallet(
+            userId: userId, onlineBalance: online, offlineBalance: offline);
+      });
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
