@@ -57,7 +57,7 @@ All paths start with `/api`. All except `/health`, `/auth/register` and `/auth/l
 
 `/sync` settles each payment on its own. A payment is `CONFIRMED` or `REJECTED` with one of `INSUFFICIENT_FUNDS`, `EXPIRED`, `KEY_MISMATCH`, `INVALID_SIGNATURE` or `INVALID_TRANSACTION`. A payment missing from the results hit a server error and should be sent again.
 
-`POST /transactions` takes `{ "receiverUserId", "amount", "requestId" }`. `requestId` is a UUID made once per payment (optional for now). Repeating a request with the same ID returns the original payment and moves no money; the same ID with another receiver or amount gets `409`. A refused payment does not use up its ID.
+`POST /transactions` takes `{ "receiverUserId", "amount", "requestId" }`. `requestId` is a UUID made once per payment (optional for now). Repeating a request with the same ID returns the original payment and moves no money; the same ID with another receiver or amount gets `409`. A refused payment does not use up its ID. The reply (`requestId`) and `GET /transactions` (`request_id`) include the ID for the sender only.
 
 ## Errors
 

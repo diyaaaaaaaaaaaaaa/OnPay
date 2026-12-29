@@ -134,6 +134,43 @@ test('requests without an ID still work, and each one pays', async () => {
   assert.equal(await online(sender), 499800);
 });
 
+test('the sender sees the request ID in the reply and in history, the receiver never does', async () => {
+  const sender = await app.register();
+  const receiver = await app.register();
+  const requestId = randomUUID();
+
+  const reply = await pay(sender, receiver, 100, requestId);
+  const repeat = await pay(sender, receiver, 100, requestId);
+  const mine = (await app.api('GET', '/transactions', { token: sender.token })).body.transactions;
+  const theirs = (await app.api('GET', '/transactions', { token: receiver.token })).body.transactions;
+
+  assert.equal(reply.body.requestId, requestId);
+  assert.equal(repeat.body.requestId, requestId);
+  assert.equal(mine[0].request_id, requestId);
+  assert.equal(theirs.length, 1);
+  assert.ok(!('request_id' in theirs[0]) && !('requestId' in theirs[0]));
+  assert.ok(!JSON.stringify(theirs).includes(requestId), 'the receiver was sent the request ID');
+});
+
+test('payments without a request ID have no such field', async () => {
+  const sender = await app.register();
+  const receiver = await app.register();
+  // As stored before request IDs existed.
+  await app.pool.query(
+    `INSERT INTO transactions (id, from_user_id, to_user_id, amount, type, status)
+     VALUES (gen_random_uuid(), $1, $2, 50, 'ONLINE', 'CONFIRMED')`,
+    [sender.id, receiver.id],
+  );
+  const reply = await pay(sender, receiver, 100);
+
+  const mine = (await app.api('GET', '/transactions', { token: sender.token })).body.transactions;
+
+  assert.equal(mine.length, 2);
+  for (const row of [reply.body, ...mine]) {
+    assert.ok(!('request_id' in row) && !('requestId' in row), JSON.stringify(row));
+  }
+});
+
 test('a request ID that is not a UUID is refused', async () => {
   const sender = await app.register();
   const receiver = await app.register();

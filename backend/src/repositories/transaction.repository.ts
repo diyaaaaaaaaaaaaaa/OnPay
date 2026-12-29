@@ -29,6 +29,8 @@ export type TransactionRecord = {
   status: 'CONFIRMED' | 'REJECTED';
   rejectionReason: string | null;
   createdAt: string;
+  /** Only set for the sender. The receiver must never see it. */
+  requestId?: string;
 };
 
 const canonicalString = (transaction: OfflineSyncTransactionInput) =>
@@ -58,6 +60,7 @@ const mapTransactionRow = (row: Record<string, unknown>, currentUserId: string):
   status: String(row.status) as 'CONFIRMED' | 'REJECTED',
   rejectionReason: row.rejection_reason ? String(row.rejection_reason) : null,
   createdAt: new Date(row.created_at as Date).toISOString(),
+  ...(row.request_id && String(row.from_user_id) === currentUserId ? { requestId: String(row.request_id) } : {}),
 });
 
 const decodeBase64Url = (value: string) => new Uint8Array(Buffer.from(value, 'base64url'));
@@ -98,7 +101,8 @@ export class TransactionRepository {
           device_timestamp,
           status,
           rejection_reason,
-          created_at
+          created_at,
+          request_id
         FROM transactions
         WHERE from_user_id = $1 OR to_user_id = $1
         ORDER BY created_at DESC

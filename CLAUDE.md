@@ -13,7 +13,7 @@ The developer is on Windows with PowerShell. Keep this file updated as bugs get 
 - App balances: the local wallet holds server balances as received. Spendable offline = that minus unsynced outgoing payments (`mobile/lib/db/ledger.dart`). Never add or subtract balances on the phone.
 - All loading and changing of server balances goes through the one queue in `services/sync_service.dart`: sync pending, then history, then wallet.
 - Local payments are keyed by id, sender, receiver, amount and time (database version 4).
-- `POST /api/transactions` accepts an optional `requestId` (UUID), unique per sender (migration 004). A repeat returns the original; other details get 409; a refused payment does not use the ID. The app does not send it yet.
+- `POST /api/transactions` accepts an optional `requestId` (UUID), unique per sender (migration 004). A repeat returns the original; other details get 409; a refused payment does not use the ID. Only the sender is sent the ID back (reply `requestId`, history `request_id`). The app does not send it yet.
 - Errors are `{ message, code }` (`backend/src/utils/app-error.ts`, table in backend/README.md). Unexpected ones are 500 `SERVER_ERROR`. The app still matches some messages word for word and reads 401 as "session expired", so wrong password stays 400.
 - App: an online payment in doubt is a row with status `CHECKING`, its id being the request ID. It holds online money (`availableOnline`), is never sent by offline sync, and only one is allowed at a time. Sending and re-checking are not wired up yet (Part B2).
 - The backend needs Node 22.12+ because `@noble/ed25519` is ESM-only.
@@ -97,4 +97,6 @@ Also:
 - **Phase 3 (done; the two-phone test passed):** app balances (6, 10).
   - Decided: remove all offline token endpoints and code; keep the `offline_tokens` table (no data-deleting migration).
   - Login screen text: "OnPay" / "Pay online or offline".
+- **Online payments sent twice:** server done (A, A2). App: B1 done (saving), B2 next (sending and checking; match by request ID only, never by receiver and amount).
+- **Next step after B2 passes on the phone, not before:** cancel a payment being checked. The server decides in one step whether the ID was already paid or is now cancelled, and refuses a late copy of a cancelled ID. Test cancelling at the same moment as the payment arrives.
 - **Separate later task:** upgrade `zod` (major version).

@@ -54,6 +54,7 @@ export class TransactionController {
         status: transaction.status,
         rejection_reason: transaction.rejectionReason,
         created_at: transaction.createdAt,
+        ...(transaction.requestId ? { request_id: transaction.requestId } : {}),
       })),
     });
   }
