@@ -42,6 +42,15 @@ final spendableOfflineProvider = Provider<int>((ref) {
   );
 });
 
+/// The online balance that isn't held by a payment being checked.
+final availableOnlineProvider = Provider<int>((ref) {
+  return availableOnline(
+    ref.watch(walletProvider),
+    ref.watch(transactionsProvider),
+    ref.watch(authSessionProvider)?.userId ?? '',
+  );
+});
+
 /// Received but not settled yet, so not spendable.
 final pendingIncomingProvider = Provider<int>((ref) {
   return pendingIncoming(

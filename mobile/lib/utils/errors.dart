@@ -42,26 +42,3 @@ String syncErrorMessage(Object error) => isUnreachable(error)
     ? cantReachServerSync
     : "Couldn't sync just now. Your payments are saved and will sync later.";
 
-/// Server refusals of an online payment, in the user's words.
-const _paymentRefusals = {
-  'Insufficient online balance': 'Not enough online balance.',
-  'Receiver user not found': 'No user has that ID.',
-  'Sender and receiver cannot be the same user': "You can't pay yourself.",
-};
-
-String onlinePaymentErrorMessage(Object error) {
-  if (error is DioException) {
-    final response = error.response;
-    if (response == null) {
-      // It may have reached the server before the connection dropped.
-      return 'No reply from the server. Check your history before trying again.';
-    }
-    final data = response.data;
-    final refusal =
-        data is Map ? _paymentRefusals[data['message']?.toString()] : null;
-    if (refusal != null) {
-      return refusal;
-    }
-  }
-  return 'The payment could not be made. Check the details and try again.';
-}

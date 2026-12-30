@@ -20,7 +20,7 @@ class AppModeController extends StateNotifier<AppMode> {
 
   final Ref _ref;
 
-  Future<void> refreshMode() async {
+  Future<void> refreshMode({bool checkPayments = false}) async {
     if (state != AppMode.syncing) {
       state = AppMode.checking;
     }
@@ -38,7 +38,9 @@ class AppModeController extends StateNotifier<AppMode> {
       return;
     }
 
-    await _ref.read(syncServiceProvider).syncIfOnline();
+    await _ref
+        .read(syncServiceProvider)
+        .syncIfOnline(checkPayments: checkPayments);
 
     final current = _ref.read(authSessionProvider);
     state = current != null && current.token.isNotEmpty
@@ -49,7 +51,9 @@ class AppModeController extends StateNotifier<AppMode> {
   Future<Map<String, int>?> syncNow() async {
     state = AppMode.syncing;
     try {
-      final result = await _ref.read(syncServiceProvider).syncIfOnline(reportErrors: true);
+      final result = await _ref
+          .read(syncServiceProvider)
+          .syncIfOnline(reportErrors: true, checkPayments: true);
       await refreshMode();
       return result;
     } catch (_) {

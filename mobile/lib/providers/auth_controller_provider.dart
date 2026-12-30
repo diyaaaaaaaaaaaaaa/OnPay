@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../db/ledger.dart';
 import '../models/auth_session.dart';
 import '../services/sync_service.dart';
 import '../utils/errors.dart';
@@ -132,15 +133,27 @@ class AuthController extends StateNotifier<AsyncValue<void>> {
   /// Returns null when logged out, or the reason logout was refused.
   Future<String?> logout() async {
     final db = _ref.read(databaseHelperProvider);
-    if ((await db.getPendingTransactions()).isNotEmpty) {
-      await _ref.read(syncServiceProvider).syncIfOnline();
+    // Null once logged out, so there is always a session here.
+    final userId = _ref.read(authSessionProvider)?.userId ?? '';
+    Future<bool> inDoubt() async =>
+        checkingPayments(await db.getTransactions(), userId).isNotEmpty;
+    if ((await db.getPendingTransactions()).isNotEmpty || await inDoubt()) {
+      await _ref
+          .read(syncServiceProvider)
+          .syncIfOnline(checkPayments: true);
     }
 
     final guard = _ref.read(sessionGuardProvider);
     return guard.exclusive(() async {
+      final expired = _ref.read(authSessionProvider)?.token.isEmpty ?? false;
+      if (await inDoubt()) {
+        final next = expired
+            ? 'Log in again so it can be checked, then log out.'
+            : 'Connect to the server and tap Sync, then try again.';
+        return 'A payment is still being checked, so you can\'t log out yet. $next';
+      }
       final pending = (await db.getPendingTransactions()).length;
       if (pending > 0) {
-        final expired = _ref.read(authSessionProvider)?.token.isEmpty ?? false;
         final what = pending == 1 ? '1 payment has' : '$pending payments have';
         final next = expired
             ? 'Log in again to sync, then log out.'

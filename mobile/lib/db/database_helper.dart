@@ -279,6 +279,12 @@ class DatabaseHelper {
         );
       }
       for (final server in history) {
+        // The server has this payment, so it is no longer in doubt. Only the
+        // request ID can say so.
+        final requestId = server.requestId;
+        if (requestId != null) {
+          await _deleteChecking(txn, requestId);
+        }
         final rows = await txn.query(
           'offline_transactions',
           where: 'payment_key = ?',

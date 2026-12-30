@@ -14,7 +14,7 @@ import 'package:offline_wallet/services/api_service.dart';
 import 'package:offline_wallet/services/connectivity_service.dart';
 import 'package:offline_wallet/services/sync_service.dart';
 
-DioException httpError(int status, [String message = '']) {
+DioException httpError(int status, [String message = '', String? code]) {
   final request = RequestOptions(path: '/');
   return DioException(
     requestOptions: request,
@@ -22,7 +22,7 @@ DioException httpError(int status, [String message = '']) {
     response: Response<Map<String, dynamic>>(
       requestOptions: request,
       statusCode: status,
-      data: {'message': message},
+      data: {'message': message, if (code != null) 'code': code},
     ),
   );
 }
@@ -173,6 +173,10 @@ class FakeDatabase implements DatabaseHelper {
       }
     }
     for (final server in history) {
+      final requestId = server.requestId;
+      if (requestId != null) {
+        await removeCheckingPayment(requestId);
+      }
       add(mergeWithServer(_rows[server.paymentKey], server));
     }
     if (wallet != null) {
@@ -260,17 +264,56 @@ class FakeApi implements ApiService {
     });
   }
 
-  /// Thrown by online payments.
+  /// Thrown by online payments before the server takes them.
   Object? transferError;
+
+  /// The server takes online payments, but the reply never arrives.
+  bool loseTransferReply = false;
+
+  /// Every request ID sent, and what the server has taken, by request ID.
+  final sentIds = <String>[];
+  final transfers = <String, WalletTransaction>{};
 
   @override
   Future<WalletTransaction> createTransfer({
     required String token,
     required String receiverUserId,
     required int amount,
-  }) async {
-    throw transferError!;
-  }
+    required String requestId,
+  }) =>
+      _reply(() {
+        sentIds.add(requestId);
+        if (transferError != null) throw transferError!;
+        var payment = transfers[requestId];
+        if (payment == null) {
+          if (amount > online) {
+            throw httpError(400, 'Insufficient online balance',
+                'INSUFFICIENT_BALANCE');
+          }
+          online -= amount;
+          payment = WalletTransaction.fromApiMap({
+            'transactionId': 'server-${transfers.length + 1}',
+            'fromUserId': account.userId,
+            'toUserId': receiverUserId,
+            'amount': amount,
+            'currency': 'INR',
+            'timestamp': '2026-01-01T00:00:09.123Z',
+            'direction': 'SENT',
+            'status': 'CONFIRMED',
+            'createdAt': '2026-01-01T00:00:09.123Z',
+            'requestId': requestId,
+          });
+          transfers[requestId] = payment;
+          history[payment.paymentKey] = payment;
+        }
+        if (loseTransferReply) {
+          throw DioException(
+            requestOptions: RequestOptions(path: '/'),
+            type: DioExceptionType.receiveTimeout,
+          );
+        }
+        return payment;
+      });
 
   @override
   Future<bool> isBackendReachable() async => true;

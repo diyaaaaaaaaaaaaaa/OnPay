@@ -56,6 +56,7 @@ class WalletTransaction {
     required this.status,
     required this.createdAt,
     this.rejectionReason,
+    this.requestId,
   });
 
   final String transactionId;
@@ -70,6 +71,10 @@ class WalletTransaction {
   final OfflineTransactionStatus status;
   final String createdAt;
   final String? rejectionReason;
+
+  /// Set on copies from the server, for the sender's online payments only. Not
+  /// stored: it is used to settle the matching payment being checked.
+  final String? requestId;
 
   String get canonicalString => buildOfflineTransactionCanonicalString(
         transactionId: transactionId,
@@ -94,13 +99,19 @@ class WalletTransaction {
 
   factory WalletTransaction.fromApiMap(Map<String, dynamic> map) {
     return WalletTransaction(
-      transactionId: (map['transaction_id'] ?? map['id'] ?? '').toString(),
+      transactionId: (map['transaction_id'] ??
+              map['transactionId'] ??
+              map['id'] ??
+              '')
+          .toString(),
       fromUserId: (map['from_user_id'] ??
+              map['fromUserId'] ??
               map['sender_user_id'] ??
               map['senderUserId'] ??
               '')
           .toString(),
       toUserId: (map['to_user_id'] ??
+              map['toUserId'] ??
               map['receiver_user_id'] ??
               map['receiverUserId'] ??
               '')
@@ -119,6 +130,7 @@ class WalletTransaction {
       status: offlineTransactionStatusFromString(
           (map['status'] ?? 'PENDING_SYNC').toString()),
       rejectionReason: map['rejection_reason']?.toString(),
+      requestId: (map['request_id'] ?? map['requestId'])?.toString(),
       createdAt: (map['created_at'] ?? map['createdAt'] ?? '').toString(),
     );
   }

@@ -3,10 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/app_mode_provider.dart';
 import '../providers/auth_provider.dart';
-import '../providers/session_guard.dart';
 import '../providers/wallet_provider.dart';
 import '../services/sync_service.dart';
-import '../utils/errors.dart';
 import '../utils/money.dart';
 
 class OnlinePaymentScreen extends ConsumerStatefulWidget {
@@ -52,32 +50,22 @@ class _OnlinePaymentScreenState extends ConsumerState<OnlinePaymentScreen> {
     });
 
     try {
-      await ref.read(sessionGuardProvider).authorized(
-            session.token,
-            () => ref.read(apiServiceProvider).createTransfer(
-                  token: session.token,
-                  receiverUserId: receiverUserId,
-                  amount: amountPaise,
-                ),
-          );
-
-      await ref.read(syncServiceProvider).syncIfOnline();
-
+      final outcome = await ref
+          .read(syncServiceProvider)
+          .payOnline(receiverUserId: receiverUserId, amount: amountPaise);
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Sent ${formatPaise(amountPaise)} online.')),
+        SnackBar(content: Text(outcome.message)),
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(isUnauthorized(error)
-              ? 'Session expired. Log in again to pay online.'
-              : onlinePaymentErrorMessage(error)),
+        const SnackBar(
+          content: Text('Something went wrong. Check your history.'),
         ),
       );
     } finally {
@@ -91,7 +79,7 @@ class _OnlinePaymentScreenState extends ConsumerState<OnlinePaymentScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final wallet = ref.watch(walletProvider);
+    final available = ref.watch(availableOnlineProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Online Payment')),
@@ -154,7 +142,7 @@ class _OnlinePaymentScreenState extends ConsumerState<OnlinePaymentScreen> {
                                 ),
                           ),
                           Text(
-                            formatPaise(wallet.onlineBalance),
+                            formatPaise(available),
                             style: Theme.of(context).textTheme.titleLarge?.copyWith(
                                   color: const Color(0xFF1D4ED8),
                                   fontWeight: FontWeight.w800,

@@ -90,7 +90,7 @@ void main() {
     await tester.tap(find.text('Send Online Payment'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('No reply from the server'), findsOneWidget);
+    expect(find.textContaining('Checking payment'), findsWidgets);
     expectNoRawError();
   });
 
@@ -100,20 +100,6 @@ void main() {
 
     expect(find.textContaining("couldn't start"), findsOneWidget);
     expectNoRawError();
-  });
-
-  test('online payment refusals are put in plain words', () {
-    expect(
-      onlinePaymentErrorMessage(httpError(400, 'Receiver user not found')),
-      'No user has that ID.',
-    );
-    for (final error in [
-      httpError(400, '[{"code":"invalid_string"}]'),
-      httpError(500, 'connect ECONNREFUSED 127.0.0.1:5432'),
-      StateError('boom'),
-    ]) {
-      expect(onlinePaymentErrorMessage(error), startsWith('The payment could'));
-    }
   });
 
   test('a bad QR code gives a plain message', () {

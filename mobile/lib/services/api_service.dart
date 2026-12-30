@@ -207,12 +207,14 @@ class ApiService {
     required String token,
     required String receiverUserId,
     required int amount,
+    required String requestId,
   }) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '/transactions',
       data: {
         'receiverUserId': receiverUserId,
         'amount': amount,
+        'requestId': requestId,
       },
       options: Options(
         headers: {

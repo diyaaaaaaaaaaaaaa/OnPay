@@ -274,6 +274,33 @@ void main() {
       });
     }
 
+    test('is settled by history only when the request ID matches', () async {
+      await helper.addCheckingPayment(checking('r1', 20000));
+      WalletTransaction history(String id, String? requestId) =>
+          WalletTransaction.fromApiMap({
+            'transaction_id': id,
+            'from_user_id': alice.userId,
+            'to_user_id': bob.userId,
+            'amount': 20000,
+            'timestamp': '2026-01-01T00:00:00Z',
+            'direction': 'SENT',
+            'status': 'CONFIRMED',
+            'request_id': requestId,
+          });
+
+      // Same receiver, amount and time, but not this payment.
+      await helper.applyServerState(
+          history: [history('other', null), history('another', 'r2')]);
+      expect(await helper.getTransactions(), hasLength(3));
+      expect(await online(), 480000);
+
+      await helper.applyServerState(history: [history('mine', 'r1')]);
+      final rows = await helper.getTransactions();
+      expect(rows.map((t) => t.transactionId),
+          unorderedEquals(['other', 'another', 'mine']));
+      expect(await online(), 500000);
+    });
+
     test('is shown as failed when refused, and frees its amount', () async {
       await helper.addCheckingPayment(checking('r1', 20000));
 

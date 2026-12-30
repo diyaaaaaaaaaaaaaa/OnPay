@@ -31,8 +31,10 @@ class _OfflineWalletAppState extends ConsumerState<OfflineWalletApp>
     _connectivitySubscription = ref
         .read(connectivityServiceProvider)
         .onConnectivityChanged
-        .listen((_) {
-      ref.read(appModeProvider.notifier).refreshMode();
+        .listen((result) {
+      ref
+          .read(appModeProvider.notifier)
+          .refreshMode(checkPayments: result != ConnectivityResult.none);
     });
     _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       ref.read(appModeProvider.notifier).refreshMode();
@@ -50,7 +52,7 @@ class _OfflineWalletAppState extends ConsumerState<OfflineWalletApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      ref.read(appModeProvider.notifier).refreshMode();
+      ref.read(appModeProvider.notifier).refreshMode(checkPayments: true);
     }
   }
 
@@ -66,7 +68,7 @@ class _OfflineWalletAppState extends ConsumerState<OfflineWalletApp>
       if (token == null) return;
       ref.invalidate(walletBootstrapProvider);
       ref.invalidate(transactionsBootstrapProvider);
-      ref.read(appModeProvider.notifier).refreshMode();
+      ref.read(appModeProvider.notifier).refreshMode(checkPayments: true);
     });
 
     return MaterialApp(
