@@ -54,7 +54,7 @@ class _ConvertScreenState extends ConsumerState<ConvertScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final wallet = ref.watch(walletProvider);
+    final availableOnline = ref.watch(availableOnlineProvider);
     final spendable = ref.watch(spendableOfflineProvider);
 
     return Scaffold(
@@ -72,7 +72,7 @@ class _ConvertScreenState extends ConsumerState<ConvertScreen> {
                 Expanded(
                   child: _BalanceTile(
                     title: 'Online balance',
-                    value: formatPaise(wallet.onlineBalance),
+                    value: formatPaise(availableOnline),
                     icon: Icons.cloud_done_rounded,
                     color: const Color(0xFF007A52),
                   ),

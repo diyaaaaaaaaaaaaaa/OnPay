@@ -77,8 +77,18 @@ class SyncService {
     final db = _ref.read(databaseHelperProvider);
     final wallet = await db.getWallet(userId);
     final transactions = await db.getTransactions();
+    final conflicts = await db.getConflicts();
     _ref.read(walletProvider.notifier).state = wallet ?? emptyWallet;
     _ref.read(transactionsProvider.notifier).state = transactions;
+    _ref.read(conflictNoticesProvider.notifier).state = conflicts;
+  }
+
+  /// The user has seen the conflict notice.
+  Future<void> dismissConflict(String requestId) async {
+    final userId = _ref.read(authSessionProvider)?.userId ?? '';
+    final epoch = _ref.read(sessionGuardProvider).epoch;
+    await _ref.read(databaseHelperProvider).dismissConflict(requestId);
+    await _publishIfCurrent(epoch, userId);
   }
 
   /// Syncs pending offline payments, then loads balances and history.
@@ -330,7 +340,7 @@ class SyncService {
             'Payment failed: ${rejectionText(code as String)}.');
       }
       if (code == 'REQUEST_ID_CONFLICT') {
-        await settle(() => db.removeCheckingPayment(requestId));
+        await settle(() => db.flagConflict(requestId));
         try {
           await _load(session, epoch);
         } catch (_) {

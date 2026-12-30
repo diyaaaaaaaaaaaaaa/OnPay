@@ -42,6 +42,15 @@ OfflineTransactionDirection offlineTransactionDirectionFromString(
   }
 }
 
+/// An online payment whose request ID the server had already used for something
+/// else. Kept until the user has seen it.
+class ConflictNotice {
+  const ConflictNotice({required this.requestId, required this.amount});
+
+  final String requestId;
+  final int amount;
+}
+
 class WalletTransaction {
   const WalletTransaction({
     required this.transactionId,

@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../db/ledger.dart';
 import '../providers/app_mode_provider.dart';
 import '../providers/auth_controller_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/session_guard.dart';
+import '../providers/transactions_provider.dart';
+import '../services/sync_service.dart';
 import '../utils/errors.dart';
+import '../utils/money.dart';
 import 'auth_screen.dart';
 import 'balance_screen.dart';
 import 'history_screen.dart';
@@ -25,6 +29,7 @@ class HomeScreen extends ConsumerWidget {
     final walletLabel = session?.name ?? '';
     final walletId = session?.userId ?? '';
     final sessionExpired = session != null && session.token.isEmpty;
+    final conflicts = ref.watch(conflictNoticesProvider);
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAFAF7),
@@ -47,6 +52,20 @@ class HomeScreen extends ConsumerWidget {
                           ),
                         ),
                         child: const Text('Log in'),
+                      ),
+                    ],
+                  ),
+                for (final notice in conflicts)
+                  MaterialBanner(
+                    content: Text(
+                        'A payment of ${formatPaise(notice.amount)} clashed with an earlier one. Check your history before paying again.'),
+                    leading: const Icon(Icons.warning_amber_rounded),
+                    actions: [
+                      TextButton(
+                        onPressed: () => ref
+                            .read(syncServiceProvider)
+                            .dismissConflict(notice.requestId),
+                        child: const Text('OK'),
                       ),
                     ],
                   ),
@@ -249,38 +268,45 @@ class HomeScreen extends ConsumerWidget {
   }
 
   Future<void> _syncNow(BuildContext context, WidgetRef ref) async {
-    if (ref.read(authSessionProvider)?.token.isEmpty ?? true) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Session expired, log in to sync')),
-      );
+    void say(String message) => ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+    bool expired() => ref.read(authSessionProvider)?.token.isEmpty ?? true;
+    bool inDoubt() => checkingPayments(
+          ref.read(transactionsProvider),
+          ref.read(authSessionProvider)?.userId ?? '',
+        ).isNotEmpty;
+
+    // While a payment is in doubt, every answer says so first.
+    String stillChecking(String rest) =>
+        inDoubt() ? 'Still checking your payment. $rest'.trim() : rest;
+
+    if (expired()) {
+      say(stillChecking('Session expired, log in to sync'));
       return;
     }
+    final wasInDoubt = inDoubt();
     try {
       final result = await ref.read(appModeProvider.notifier).syncNow();
       if (!context.mounted) return;
-      if (result == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Nothing to sync.')),
-        );
-        return;
+      final counts = result == null
+          ? ''
+          : 'Synced: ${result['synced']}, Rejected: ${result['rejected']}';
+      if (expired()) {
+        say(stillChecking('Session expired, log in to sync'));
+      } else if (inDoubt()) {
+        say(stillChecking(counts));
+      } else if (result != null) {
+        say('Sync finished. $counts');
+      } else {
+        say(wasInDoubt
+            ? 'Payment checked. See your history.'
+            : 'Nothing to sync.');
       }
-
-      final synced = result['synced'] ?? 0;
-      final rejected = result['rejected'] ?? 0;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Sync finished. Synced: $synced, Rejected: $rejected'),
-        ),
-      );
     } catch (error) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(isUnauthorized(error)
-              ? 'Session expired, log in to sync'
-              : syncErrorMessage(error)),
-        ),
-      );
+      say(stillChecking(isUnauthorized(error)
+          ? 'Session expired, log in to sync'
+          : syncErrorMessage(error)));
     }
   }
 }

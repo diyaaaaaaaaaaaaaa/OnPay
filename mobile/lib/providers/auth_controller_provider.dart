@@ -167,6 +167,7 @@ class AuthController extends StateNotifier<AsyncValue<void>> {
       _ref.read(authSessionProvider.notifier).state = null;
       _ref.read(walletProvider.notifier).state = emptyWallet;
       _ref.read(transactionsProvider.notifier).state = const [];
+      _ref.read(conflictNoticesProvider.notifier).state = const [];
       _ref.invalidate(walletBootstrapProvider);
       _ref.invalidate(transactionsBootstrapProvider);
       state = const AsyncData(null);

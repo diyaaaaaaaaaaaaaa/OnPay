@@ -92,8 +92,31 @@ class FakeDatabase implements DatabaseHelper {
   Future<Wallet?> getWallet(String userId) async =>
       wallet?.userId == userId ? wallet : null;
 
+  final _conflicts = <String, ConflictNotice>{};
+
   @override
   Future<List<WalletTransaction>> getTransactions() async => rows;
+
+  @override
+  Future<List<ConflictNotice>> getConflicts() async =>
+      _conflicts.values.toList();
+
+  @override
+  Future<void> dismissConflict(String requestId) async {
+    _conflicts.remove(requestId);
+  }
+
+  @override
+  Future<void> flagConflict(String requestId) async {
+    for (final t in rows) {
+      if (t.transactionId == requestId &&
+          t.status == OfflineTransactionStatus.checking) {
+        _conflicts[requestId] =
+            ConflictNotice(requestId: requestId, amount: t.amount);
+      }
+    }
+    _removeChecking(requestId);
+  }
 
   @override
   Future<List<WalletTransaction>> getPendingTransactions() async => rows
@@ -126,7 +149,7 @@ class FakeDatabase implements DatabaseHelper {
     required WalletTransaction payment,
     required Wallet wallet,
   }) async {
-    await removeCheckingPayment(requestId);
+    _removeChecking(requestId);
     add(payment);
     this.wallet = wallet;
   }
@@ -141,8 +164,7 @@ class FakeDatabase implements DatabaseHelper {
     }
   }
 
-  @override
-  Future<void> removeCheckingPayment(String requestId) async {
+  void _removeChecking(String requestId) {
     _rows.removeWhere((_, t) =>
         t.transactionId == requestId &&
         t.status == OfflineTransactionStatus.checking);
@@ -174,8 +196,16 @@ class FakeDatabase implements DatabaseHelper {
     }
     for (final server in history) {
       final requestId = server.requestId;
-      if (requestId != null) {
-        await removeCheckingPayment(requestId);
+      for (final mine in rows) {
+        if (mine.transactionId != requestId ||
+            mine.status != OfflineTransactionStatus.checking) {
+          continue;
+        }
+        if (mine.amount != server.amount || mine.toUserId != server.toUserId) {
+          await flagConflict(mine.transactionId);
+        } else {
+          _removeChecking(mine.transactionId);
+        }
       }
       add(mergeWithServer(_rows[server.paymentKey], server));
     }
@@ -189,6 +219,7 @@ class FakeDatabase implements DatabaseHelper {
     session = null;
     wallet = null;
     _rows.clear();
+    _conflicts.clear();
   }
 
   @override

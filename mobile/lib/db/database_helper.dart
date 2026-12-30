@@ -145,6 +145,33 @@ class DatabaseHelper {
     return _transactions(await database);
   }
 
+  /// Conflicts the user hasn't dismissed yet. They are not part of the history.
+  Future<List<ConflictNotice>> getConflicts() async {
+    final db = await database;
+    final rows = await db.query(
+      'offline_transactions',
+      columns: ['transaction_id', 'amount'],
+      where: 'status = ?',
+      whereArgs: ['CONFLICT'],
+    );
+    return [
+      for (final row in rows)
+        ConflictNotice(
+          requestId: row['transaction_id'] as String,
+          amount: (row['amount'] as num).toInt(),
+        ),
+    ];
+  }
+
+  Future<void> dismissConflict(String requestId) async {
+    final db = await database;
+    await db.delete(
+      'offline_transactions',
+      where: 'transaction_id = ? AND status = ?',
+      whereArgs: [requestId, 'CONFLICT'],
+    );
+  }
+
   Future<List<WalletTransaction>> getPendingTransactions() async {
     final db = await database;
     final rows = await db.query(
@@ -226,9 +253,19 @@ class DatabaseHelper {
     );
   }
 
-  /// Forgets a payment whose outcome is to be read from the history instead.
-  Future<void> removeCheckingPayment(String requestId) async {
-    await _deleteChecking(await database, requestId);
+  /// The request ID clashed: stop checking and keep a notice for the user. The
+  /// history shows what really happened.
+  Future<void> flagConflict(String requestId) async {
+    await _flagConflict(await database, requestId);
+  }
+
+  Future<void> _flagConflict(DatabaseExecutor db, String requestId) async {
+    await db.update(
+      'offline_transactions',
+      {'status': 'CONFLICT'},
+      where: 'transaction_id = ? AND status = ?',
+      whereArgs: [requestId, 'CHECKING'],
+    );
   }
 
   Future<void> _deleteChecking(DatabaseExecutor db, String requestId) async {
@@ -283,7 +320,22 @@ class DatabaseHelper {
         // request ID can say so.
         final requestId = server.requestId;
         if (requestId != null) {
-          await _deleteChecking(txn, requestId);
+          final held = await txn.query(
+            'offline_transactions',
+            where: 'transaction_id = ? AND status = ?',
+            whereArgs: [requestId, 'CHECKING'],
+          );
+          if (held.isNotEmpty) {
+            final mine = WalletTransaction.fromDbMap(held.first);
+            // The same ID on a different payment is a conflict, as it is when
+            // the server is asked directly.
+            if (mine.amount != server.amount ||
+                mine.toUserId != server.toUserId) {
+              await _flagConflict(txn, requestId);
+            } else {
+              await _deleteChecking(txn, requestId);
+            }
+          }
         }
         final rows = await txn.query(
           'offline_transactions',
@@ -315,8 +367,12 @@ class DatabaseHelper {
   }
 
   Future<List<WalletTransaction>> _transactions(DatabaseExecutor db) async {
-    final rows =
-        await db.query('offline_transactions', orderBy: 'timestamp DESC');
+    final rows = await db.query(
+      'offline_transactions',
+      where: 'status != ?',
+      whereArgs: ['CONFLICT'],
+      orderBy: 'timestamp DESC',
+    );
     return rows.map(WalletTransaction.fromDbMap).toList();
   }
 

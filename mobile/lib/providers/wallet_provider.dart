@@ -51,6 +51,14 @@ final availableOnlineProvider = Provider<int>((ref) {
   );
 });
 
+/// Online money held by a payment being checked.
+final beingCheckedProvider = Provider<int>((ref) {
+  return checkingPayments(
+    ref.watch(transactionsProvider),
+    ref.watch(authSessionProvider)?.userId ?? '',
+  ).fold(0, (total, t) => total + t.amount);
+});
+
 /// Received but not settled yet, so not spendable.
 final pendingIncomingProvider = Provider<int>((ref) {
   return pendingIncoming(

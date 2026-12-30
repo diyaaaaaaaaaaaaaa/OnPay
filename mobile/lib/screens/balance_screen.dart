@@ -12,10 +12,11 @@ class BalanceScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final wallet = ref.watch(walletProvider);
     final session = ref.watch(authSessionProvider);
     final spendable = ref.watch(spendableOfflineProvider);
     final incoming = ref.watch(pendingIncomingProvider);
+    final availableOnline = ref.watch(availableOnlineProvider);
+    final beingChecked = ref.watch(beingCheckedProvider);
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAFAF7),
@@ -26,7 +27,7 @@ class BalanceScreen extends ConsumerWidget {
             final isOnline = snapshot.data ?? false;
             final hasServerSession = session?.token.isNotEmpty ?? false;
             final canConvert = isOnline && hasServerSession;
-            final totalBalance = wallet.onlineBalance + spendable;
+            final totalBalance = availableOnline + spendable;
 
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
@@ -43,7 +44,7 @@ class BalanceScreen extends ConsumerWidget {
                     Expanded(
                       child: _BalanceSplitCard(
                         title: 'Online',
-                        amount: formatPaise(wallet.onlineBalance),
+                        amount: formatPaise(availableOnline),
                         subtitle: 'Server-backed',
                         icon: Icons.cloud_done_rounded,
                         color: const Color(0xFF007A52),
@@ -61,6 +62,13 @@ class BalanceScreen extends ConsumerWidget {
                     ),
                   ],
                 ),
+                if (beingChecked > 0) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Being checked: ${formatPaise(beingChecked)}',
+                    textAlign: TextAlign.center,
+                  ),
+                ],
                 if (incoming > 0) ...[
                   const SizedBox(height: 10),
                   Text(

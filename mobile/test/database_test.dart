@@ -314,14 +314,52 @@ void main() {
           OnlineStart.saved);
     });
 
-    test('can be removed, leaving other payments alone', () async {
+    test('a conflict is kept as a notice until dismissed, not as history',
+        () async {
       await helper.addOutgoingPayment(payment('offline', 100));
       await helper.addCheckingPayment(checking('r1', 200));
 
-      await helper.removeCheckingPayment('r1');
-      await helper.removeCheckingPayment('offline');
+      await helper.flagConflict('r1');
+      await helper.flagConflict('offline');
+      await helper.close();
+      await helper.initialize();
 
+      final notice = (await helper.getConflicts()).single;
+      expect(notice.requestId, 'r1');
+      expect(notice.amount, 200);
       expect((await helper.getTransactions()).single.transactionId, 'offline');
+      expect(await online(), 500000);
+
+      await helper.dismissConflict('r1');
+      await helper.dismissConflict('offline');
+      expect(await helper.getConflicts(), isEmpty);
+      expect(await helper.getTransactions(), hasLength(1));
+    });
+
+    test('history with the same ID but another amount is a conflict', () async {
+      await helper.addCheckingPayment(checking('r1', 200));
+
+      await helper.applyServerState(history: [
+        WalletTransaction.fromApiMap({
+          ...fromServer.toJson(),
+          'direction': 'SENT',
+          'status': 'CONFIRMED',
+          'request_id': 'r1',
+        }),
+      ]);
+
+      expect((await helper.getConflicts()).single.amount, 200);
+      expect((await helper.getTransactions()).single.transactionId,
+          'server-id');
+    });
+
+    test('logging out clears conflict notices', () async {
+      await helper.addCheckingPayment(checking('r1', 200));
+      await helper.flagConflict('r1');
+
+      await helper.clearAccountData();
+
+      expect(await helper.getConflicts(), isEmpty);
     });
   });
 
